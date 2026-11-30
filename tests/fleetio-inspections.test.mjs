@@ -72,7 +72,7 @@ test('hourly KPI refresh imports Fleetio inspections without blocking other sync
     Logger: { log: message => calls.push(message) },
     fetchCalendarEvents: () => [{ num: '260101' }],
     getUnscheduledJobs_: () => [],
-    squarecoilTotalHoursByJob_: () => new Map(),
+    squarecoilInstallHoursByJob_: () => new Map(),
     syncInstallJobsToKpi_: () => ({ success: true, created: 1 }),
     syncUkgDailyHoursFromEmail_: () => ({ success: true, updated: 2 }),
     syncFleetioInspectionsFromEmail_: () => ({ success: true, updated: 4 }),

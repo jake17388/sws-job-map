@@ -897,7 +897,7 @@ function syncInstallJobsToKpi_(jobs, options) {
     ensureKpiKeyColumn_(sheet);
     let jobHoursByNumber = new Map();
     try {
-      jobHoursByNumber = squarecoilTotalHoursByJob_(
+      jobHoursByNumber = squarecoilInstallHoursByJob_(
         Array.from(new Set((currentJobs || []).map(job => String(job && job.num || '')).filter(Boolean)))
       );
     } catch (error) {
@@ -967,7 +967,7 @@ function refreshKpiJobTotals() {
     const jobNums = Array.from(new Set(existingRows
       .map(row => String(row[jobColumn - 1] || '').trim())
       .filter(jobNum => /^\d{5,6}$/.test(jobNum))));
-    const jobHoursByNumber = squarecoilTotalHoursByJob_(jobNums, true);
+    const jobHoursByNumber = squarecoilInstallHoursByJob_(jobNums, true);
     const plan = planKpiJobHoursBackfill_(existingRows, jobHoursByNumber, jobColumn, hoursColumn);
     if (plan.updated) {
       sheet.getRange(KPI_FIRST_DATA_ROW, hoursColumn, rowCount, 1).setValues(plan.values);

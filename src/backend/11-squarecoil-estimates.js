@@ -201,7 +201,7 @@ function squarecoilHoursFromCostToDateHtml_(html) {
       return /^install(?:ation)?\b/.test(label) || label === 'loading / unloading';
     });
     const installValues = installRows.map(row => squarecoilParseHours_(row[estimated]));
-    const installHours = body && installValues.every(value => value != null)
+    const installHours = installValues.length && installValues.every(value => value != null)
       ? Math.round(installValues.reduce((sum, value) => sum + value, 0) * 100) / 100
       : null;
     return { hours, installHours };
@@ -256,9 +256,13 @@ function squarecoilEstimateStoredIsFresh_(record) {
     && Date.now() - updatedAt < SQUARECOIL_ESTIMATE_CACHE_SECONDS * 1000;
 }
 
-function squarecoilTotalHoursByJob_(jobNums, forceRefresh) {
-  const records = squarecoilHoursByJob_(jobNums, forceRefresh);
-  return new Map(Array.from(records, ([jobNum, record]) => [jobNum, record.hours]));
+function squarecoilInstallHoursByJob_(jobNums, forceRefresh) {
+  const estimates = squarecoilHoursByJob_(jobNums, forceRefresh);
+  const installHours = new Map();
+  estimates.forEach((estimate, jobNum) => {
+    if (Number.isFinite(estimate.installHours)) installHours.set(jobNum, estimate.installHours);
+  });
+  return installHours;
 }
 
 function squarecoilHoursByJob_(jobNums, forceRefresh, cacheOnly) {

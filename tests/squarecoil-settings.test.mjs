@@ -67,7 +67,7 @@ test('rejected Squarecoil credentials are not stored or echoed', () => {
   assert.equal(JSON.stringify(result).includes('secret-value'), false);
 });
 
-test('a member login resolves and stores the Cost to Date total for the exact job', () => {
+test('a member login stores the project total and returns the installation subtotal for the KPI', () => {
   const backend = squarecoilContext({
     SQUARECOIL_COST_TO_DATE_EMAIL: 'member@example.com',
     SQUARECOIL_COST_TO_DATE_PASSWORD: 'example-password',
@@ -103,19 +103,28 @@ test('a member login resolves and stores the Cost to Date total for the exact jo
         if (url.endsWith('/projects?q=261515')) return response('<p>No projects match.</p>');
         return response(`<table>
           <thead><tr><th>Department</th><th>Estimate notes</th><th>Estimated</th><th>Actual</th></tr></thead>
+          <tbody>
+            <tr><td>Permitting</td><td></td><td>4.00</td><td>0.00</td></tr>
+            <tr><td>Project management</td><td></td><td>2.00</td><td>0.00</td></tr>
+            <tr><td>File Prep</td><td></td><td>2.00</td><td>0.00</td></tr>
+            <tr><td>Installation</td><td></td><td>6.00</td><td>0.00</td></tr>
+            <tr><td>Installation Bucket truck</td><td></td><td>6.00</td><td>0.00</td></tr>
+          </tbody>
           <tfoot><tr><td>Total</td><td></td><td>20.00</td><td>0.00</td></tr></tfoot>
         </table>`);
       });
     },
   };
 
-  const totals = backend.context.squarecoilTotalHoursByJob_(['261514', '261515', '261514'], true);
+  const totals = backend.context.squarecoilInstallHoursByJob_(['261514', '261515', '261514'], true);
 
-  assert.deepEqual([...totals], [['261514', 20]]);
+  assert.deepEqual([...totals], [['261514', 12]]);
   assert.deepEqual(requests, [
     '/api/auth/login', '/projects', '/projects?q=261514', '/projects?q=261515', project + '?tab=cost-to-date',
   ].map(path => 'https://app.squarecoil.com' + path));
-  assert.equal(JSON.parse(backend.values.SQUARECOIL_COST_TO_DATE_V1_261514).hours, 20);
+  const record = JSON.parse(backend.values.SQUARECOIL_COST_TO_DATE_V1_261514);
+  assert.equal(record.hours, 20);
+  assert.equal(record.installHours, 12);
   assert.equal(backend.values.SQUARECOIL_COST_TO_DATE_V1_261515, undefined);
 });
 
