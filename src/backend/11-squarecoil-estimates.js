@@ -250,6 +250,15 @@ function squarecoilEstimateStoredIsFresh_(record) {
     && Date.now() - updatedAt < SQUARECOIL_ESTIMATE_CACHE_SECONDS * 1000;
 }
 
+function squarecoilEstimateResponseSummary_(responses) {
+  const counts = {};
+  responses.forEach(response => {
+    const status = response ? String(response.getResponseCode()) : 'no response';
+    counts[status] = (counts[status] || 0) + 1;
+  });
+  return Object.entries(counts).map(([status, count]) => `${count} × ${status}`).join(', ');
+}
+
 function squarecoilInstallHoursByJob_(jobNums, forceRefresh, cacheOnly) {
   const unique = Array.from(new Set((jobNums || [])
     .map(value => String(value || '').trim())
@@ -299,5 +308,23 @@ function squarecoilInstallHoursByJob_(jobNums, forceRefresh, cacheOnly) {
     }
     squarecoilEstimateWriteStored_(jobNum, record);
   });
+  if (forceRefresh && !totals.size) {
+    const readable = (responses, marker) => responses.filter(response =>
+      response && response.getResponseCode() === 200 && marker.test(response.getContentText())
+    ).length;
+    const searchStatus = squarecoilEstimateResponseSummary_(searches);
+    if (!projects.length) {
+      const linked = readable(searches, /href=["']\/projects\/[a-f0-9-]+/i);
+      throw squarecoilSignInError_(
+        `Squarecoil project search found no exact matches for ${missing.length} jobs. Search responses: ${searchStatus}. Pages with project links: ${linked}.`
+      );
+    }
+    const detailStatus = squarecoilEstimateResponseSummary_(details);
+    const tables = readable(details, /<tbody\b/i);
+    const headings = readable(details, /Only departments with hours/i);
+    throw squarecoilSignInError_(
+      `Squarecoil matched ${projects.length} of ${missing.length} projects but could not read installation hours. Cost to Date responses: ${detailStatus}. Pages with a table body: ${tables}. Pages with the hours filter: ${headings}.`
+    );
+  }
   return totals;
 }
