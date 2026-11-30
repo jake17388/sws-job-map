@@ -72,7 +72,7 @@ test('a member login stores only the installation subtotal', () => {
     SQUARECOIL_COST_TO_DATE_EMAIL: 'member@example.com',
     SQUARECOIL_COST_TO_DATE_PASSWORD: 'example-password',
   });
-  const project = '/projects/11111111-1111-4111-8111-111111111111';
+  const projectId = '11111111-1111-4111-8111-111111111111';
   const response = (html, headers = {}) => ({
     getContentText: () => html,
     getResponseCode: () => 200,
@@ -97,21 +97,22 @@ test('a member login stores only the installation subtotal', () => {
       return items.map(({ url, headers }) => {
         requests.push(url);
         assert.equal(headers.Cookie, 'session.0=a; session.1=b');
-        if (url.endsWith('/projects?q=261514')) {
-          return response(`<a href="${project}?from=q%3D261514">261514</a>`);
+        assert.equal(headers.Accept, 'application/json');
+        const request = new URL(url);
+        if (request.searchParams.get('q') === '261514') {
+          return response(JSON.stringify({ projects: [{ id: projectId, displayId: '261514' }] }));
         }
-        if (url.endsWith('/projects?q=261515')) return response('<p>No projects match.</p>');
-        return response(`<table>
-          <thead><tr><th>Department</th><th>Estimate notes</th><th>Estimated</th><th>Actual</th></tr></thead>
-          <tbody>
-            <tr><td>Permitting</td><td></td><td>4.00</td><td>0.00</td></tr>
-            <tr><td>Project management</td><td></td><td>2.00</td><td>0.00</td></tr>
-            <tr><td>File Prep</td><td></td><td>2.00</td><td>0.00</td></tr>
-            <tr><td>Installation</td><td></td><td>6.00</td><td>0.00</td></tr>
-            <tr><td>Installation Bucket truck</td><td></td><td>6.00</td><td>0.00</td></tr>
-          </tbody>
-          <tfoot><tr><td>Total</td><td></td><td>20.00</td><td>0.00</td></tr></tfoot>
-        </table>`);
+        if (request.searchParams.get('q') === '261515') return response('{"projects":[]}');
+        return response(JSON.stringify({
+          rows: [
+            { department: 'Permitting', estimatedHours: 4 },
+            { department: 'Project management', estimatedHours: 2 },
+            { department: 'File Prep', estimatedHours: 2 },
+            { department: 'Installation', estimatedHours: 6, actualHours: 1 },
+            { department: 'Installation Bucket truck', estimatedHours: 6 },
+          ],
+          totals: { estimatedHours: 20 },
+        }));
       });
     },
   };
@@ -120,7 +121,9 @@ test('a member login stores only the installation subtotal', () => {
 
   assert.deepEqual([...totals], [['261514', 12]]);
   assert.deepEqual(requests, [
-    '/api/auth/login', '/projects', '/projects?q=261514', '/projects?q=261515', project + '?tab=cost-to-date',
+    '/api/auth/login', '/projects',
+    '/api/projects?q=261514&working=1&limit=25', '/api/projects?q=261515&working=1&limit=25',
+    `/api/projects/${projectId}/cost-to-date`,
   ].map(path => 'https://app.squarecoil.com' + path));
   const record = JSON.parse(backend.values.SQUARECOIL_COST_TO_DATE_INSTALL_V1_261514);
   assert.equal(record.hours, 12);

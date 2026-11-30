@@ -206,42 +206,30 @@ test('recommended install days allow one long first day then use nine-hour days'
 });
 
 test('Squarecoil Cost to Date sums only estimated installation hours, including zero', () => {
-  const context = backendContext();
-  const html = `
-    <table>
-      <thead><tr><th>Department</th><th>Estimate notes</th><th>Estimated</th><th>Actual</th></tr></thead>
-      <tbody>
-        <tr><td>Permitting</td><td></td><td>4.00</td><td>2.00</td></tr>
-        <tr><td>Project management</td><td></td><td>2.00</td><td>2.00</td></tr>
-        <tr><td>File Prep</td><td></td><td>2.00</td><td>0.00</td></tr>
-        <tr><td>Installation</td><td></td><td>6.00</td><td>1.00</td></tr>
-        <tr><td>Installation Bucket truck</td><td></td><td>6.00</td><td>0.00</td></tr>
-      </tbody>
-      <tfoot><tr><td>Total</td><td></td><td>20.00</td><td>5.00</td></tr></tfoot>
-    </table>`;
-
-  assert.equal(context.squarecoilInstallHoursFromCostToDateHtml_(html), 12);
-  const withoutInstallHours = html.replaceAll('<td>6.00</td>', '<td>0.00</td>');
-  assert.equal(context.squarecoilInstallHoursFromCostToDateHtml_(withoutInstallHours), 0);
-  const withoutInstallRows = html.replace(/<tr><td>Installation[^<]*<\/td>[^\n]+\n/g, '');
-  assert.equal(context.squarecoilInstallHoursFromCostToDateHtml_(withoutInstallRows), null);
-  assert.equal(context.squarecoilInstallHoursFromCostToDateHtml_(html.replace('20.00', '—')), 12);
-  assert.equal(context.squarecoilInstallHoursFromCostToDateHtml_(html.replace('6.00', '—')), null);
+  const { squarecoilInstallHoursFromCostToDate_: readHours } = backendContext();
+  const rows = [
+    { department: 'Permitting', estimatedHours: 4, actualHours: 2 },
+    { department: 'Project management', estimatedHours: 2, actualHours: 2 },
+    { department: 'File Prep', estimatedHours: 2 },
+    { department: 'Installation', estimatedHours: 6, actualHours: 1 },
+    { department: 'Installation Bucket truck', estimatedHours: 6 },
+    { department: 'Installation Crane Truck', estimatedAbsent: true, estimatedHours: 0 },
+  ];
+  assert.equal(readHours({ rows, totals: { estimatedHours: 20 } }), 12);
+  assert.equal(readHours({ rows: [{ department: 'Installation', estimatedHours: 0 }] }), 0);
+  assert.equal(readHours({ rows: [{ department: 'Loading / Unloading', estimatedHours: 1.5 }] }), 1.5);
+  assert.equal(readHours({ rows: [rows[0], rows[5]] }), null);
+  assert.equal(readHours({ rows: [...rows, { department: 'Install (2)', estimatedHours: null }] }), null);
+  assert.equal(readHours({ missingCopy: true }), null);
 });
 
-test('Squarecoil project search requires an unambiguous exact job-number link', () => {
-  const context = backendContext();
-  const project = '/projects/11111111-1111-4111-8111-111111111111';
-  const other = '/projects/22222222-2222-4222-8222-222222222222';
-  const html = `
-    <a href="${other}?from=q%3D261514">1261514</a>
-    <a href="${project}?from=q%3D261514">261514</a>
-    <a href="${project}">SalonCentric #5716</a>
-    <a href="https://example.com${other}">261514</a>`;
-
-  assert.equal(context.squarecoilProjectPathFromSearchHtml_(html, '261514'), project);
-  assert.equal(context.squarecoilProjectPathFromSearchHtml_(html, '261515'), null);
-  assert.equal(context.squarecoilProjectPathFromSearchHtml_(html + `<a href="${other}">261514</a>`, '261514'), null);
+test('Squarecoil project search requires an unambiguous exact job number', () => {
+  const { squarecoilProjectIdFromSearch_: findProject } = backendContext();
+  const project = { id: '11111111-1111-4111-8111-111111111111', displayId: '261514' };
+  const other = { id: '22222222-2222-4222-8222-222222222222', displayId: '1261514' };
+  assert.equal(findProject({ projects: [project, other] }, '261514'), project.id);
+  assert.equal(findProject({ projects: [project, other] }, '261515'), null);
+  assert.equal(findProject({ projects: [project, { ...other, displayId: '261514' }] }, '261514'), null);
 });
 
 test('manual Squarecoil refresh writes estimated install hours by header after columns shift', () => {
