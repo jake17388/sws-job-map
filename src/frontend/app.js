@@ -1096,7 +1096,7 @@ function estimatedInstallHoursHTML(job) {
   const formatHours = value => String(Math.round(value * 100) / 100);
   const jobStateClass = !jobKnown ? ' unavailable' : jobHours === 0 ? ' zero' : '';
   const daysStateClass = daysKnown ? ' recommended' : ' recommended unavailable';
-  return `<span class="estimated-hours${jobStateClass}">Est. total job hrs: ${jobKnown ? formatHours(jobHours) : '—'}</span>
+  return `<span class="estimated-hours${jobStateClass}">Est. install hrs: ${jobKnown ? formatHours(jobHours) : '—'}</span>
     <span class="estimated-hours${daysStateClass}">Recommended: ${daysKnown ? `${days} ${days === 1 ? 'day' : 'days'}` : '—'}</span>`;
 }
 

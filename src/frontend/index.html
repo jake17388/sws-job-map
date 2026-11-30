@@ -287,7 +287,7 @@
         <button class="primary-action" onclick="saveAccountInfo()">Save my info</button><p class="form-status" id="account-status"></p>
       </section>
       <section class="settings-card management-card"><h2>Management</h2><p class="settings-help">Manage people and permissions.</p><button class="settings-action" onclick="openUserManagement()">User Management</button></section>
-      <section class="settings-card integration-card" id="squarecoil-settings-card" hidden><div class="card-title-row"><div><h2>SquareCoil Connection</h2><p class="settings-help">Sync Cost to Date estimates for the Job Map and installation hours for the Install Log.</p></div><span class="status-pill status-pill-neutral" id="squarecoil-status-pill">Checking…</span></div>
+      <section class="settings-card integration-card" id="squarecoil-settings-card" hidden><div class="card-title-row"><div><h2>SquareCoil Connection</h2><p class="settings-help">Sync estimated installation hours from the Cost to Date tab.</p></div><span class="status-pill status-pill-neutral" id="squarecoil-status-pill">Checking…</span></div>
         <div class="integration-fields"><label>Sign-in email<input id="squarecoil-email" type="email" autocomplete="username"></label><label>Password<input id="squarecoil-password" type="password" autocomplete="current-password"></label></div>
         <p class="field-hint">Credentials are verified with SquareCoil, stored only in Apps Script properties, and never displayed again.</p>
         <button class="primary-action" id="squarecoil-save-button" onclick="saveSquarecoilSettings()">Connect and sync hours</button>

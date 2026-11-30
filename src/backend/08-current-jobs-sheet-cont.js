@@ -42,7 +42,7 @@ function refreshJobMapEstimatedHours_() {
     return { success: false, error: 'Connect the new Squarecoil site in Job Map Settings first.' };
   }
   const current = currentJobEstimateContext_();
-  const estimates = squarecoilHoursByJob_(current.jobNums, true);
+  const estimates = squarecoilInstallHoursByJob_(current.jobNums, true);
   return {
     success: true,
     jobs_requested: current.jobNums.length,

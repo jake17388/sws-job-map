@@ -27,20 +27,20 @@ function ensureUnscheduledAssignmentHeaders_(sheet) {
 
 function attachUnscheduledEstimatedHours_(jobs) {
   let estimates = new Map();
-  if (typeof squarecoilHoursByJob_ === 'function') {
+  if (typeof squarecoilInstallHoursByJob_ === 'function') {
     try {
-      estimates = squarecoilHoursByJob_(jobs.map(job => job.job_num), false, true);
+      estimates = squarecoilInstallHoursByJob_(jobs.map(job => job.job_num), false, true);
     } catch (error) {
       console.warn('Could not load SquareCoil estimates for unscheduled jobs:', error.message);
     }
   }
   return jobs.map(job => {
-    const estimate = estimates.get(String(job.job_num ?? '').trim());
+    const hours = estimates.get(String(job.job_num ?? '').trim()) ?? null;
     return {
       ...job,
-      estimated_install_hours: estimate?.hours ?? null,
+      estimated_install_hours: hours,
       recommended_install_days: typeof recommendedInstallDays_ === 'function'
-        ? recommendedInstallDays_(estimate?.installHours)
+        ? recommendedInstallDays_(hours)
         : null,
     };
   });

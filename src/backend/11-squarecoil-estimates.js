@@ -5,7 +5,7 @@
 const SQUARECOIL_ESTIMATE_BASE_URL = 'https://app.squarecoil.com';
 const SQUARECOIL_ESTIMATE_BATCH_SIZE = 15;
 const SQUARECOIL_ESTIMATE_CACHE_SECONDS = 21600;
-const SQUARECOIL_ESTIMATE_STORED_PREFIX = 'SQUARECOIL_COST_TO_DATE_V1_';
+const SQUARECOIL_ESTIMATE_STORED_PREFIX = 'SQUARECOIL_COST_TO_DATE_INSTALL_V1_';
 
 function squarecoilEstimateCredentials_() {
   const properties = PropertiesService.getScriptProperties();
@@ -180,7 +180,7 @@ function squarecoilParseHours_(value) {
   return Number.isFinite(hours) ? hours : null;
 }
 
-function squarecoilHoursFromCostToDateHtml_(html) {
+function squarecoilInstallHoursFromCostToDateHtml_(html) {
   const tables = String(html || '').match(/<table\b[^>]*>[\s\S]*?<\/table>/gi) || [];
   for (const table of tables) {
     const headerHtml = table.match(/<thead\b[^>]*>[\s\S]*?<\/thead>/i);
@@ -190,21 +190,15 @@ function squarecoilHoursFromCostToDateHtml_(html) {
     const department = labels.indexOf('department');
     const estimated = labels.indexOf('estimated');
     if (department < 0 || estimated < 0 || !labels.includes('actual')) continue;
-    const footer = table.match(/<tfoot\b[^>]*>[\s\S]*?<\/tfoot>/i);
-    const total = squarecoilTableRowsForKpi_(footer && footer[0])
-      .find(row => row[department]?.toLowerCase() === 'total');
-    const hours = squarecoilParseHours_(total && total[estimated]);
-    if (hours == null) continue;
     const body = table.match(/<tbody\b[^>]*>[\s\S]*?<\/tbody>/i);
     const installRows = squarecoilTableRowsForKpi_(body && body[0]).filter(row => {
       const label = (row[department] || '').toLowerCase().replace(/\s*\/\s*/g, ' / ');
       return /^install(?:ation)?\b/.test(label) || label === 'loading / unloading';
     });
     const installValues = installRows.map(row => squarecoilParseHours_(row[estimated]));
-    const installHours = installValues.length && installValues.every(value => value != null)
-      ? Math.round(installValues.reduce((sum, value) => sum + value, 0) * 100) / 100
-      : null;
-    return { hours, installHours };
+    if (installValues.length && installValues.every(value => value != null)) {
+      return Math.round(installValues.reduce((sum, value) => sum + value, 0) * 100) / 100;
+    }
   }
   return null;
 }
@@ -216,7 +210,7 @@ function squarecoilEstimateCache_() {
 }
 
 function squarecoilEstimateCacheKey_(jobNum) {
-  return `squarecoil_cost_to_date_v1_${jobNum}`;
+  return `squarecoil_cost_to_date_install_v1_${jobNum}`;
 }
 
 function squarecoilEstimateStoredKey_(jobNum) {
@@ -256,20 +250,11 @@ function squarecoilEstimateStoredIsFresh_(record) {
     && Date.now() - updatedAt < SQUARECOIL_ESTIMATE_CACHE_SECONDS * 1000;
 }
 
-function squarecoilInstallHoursByJob_(jobNums, forceRefresh) {
-  const estimates = squarecoilHoursByJob_(jobNums, forceRefresh);
-  const installHours = new Map();
-  estimates.forEach((estimate, jobNum) => {
-    if (Number.isFinite(estimate.installHours)) installHours.set(jobNum, estimate.installHours);
-  });
-  return installHours;
-}
-
-function squarecoilHoursByJob_(jobNums, forceRefresh, cacheOnly) {
+function squarecoilInstallHoursByJob_(jobNums, forceRefresh, cacheOnly) {
   const unique = Array.from(new Set((jobNums || [])
     .map(value => String(value || '').trim())
     .filter(value => /^\d{5,6}$/.test(value))));
-  const records = new Map();
+  const totals = new Map();
   const cache = squarecoilEstimateCache_();
   const missing = [];
   unique.forEach(jobNum => {
@@ -281,16 +266,16 @@ function squarecoilHoursByJob_(jobNums, forceRefresh, cacheOnly) {
       }
       const record = cached || squarecoilEstimateReadStored_(jobNum);
       if (record && (cacheOnly || squarecoilEstimateStoredIsFresh_(record))) {
-        records.set(jobNum, record);
+        totals.set(jobNum, record.hours);
         return;
       }
     }
     if (!cacheOnly) missing.push(jobNum);
   });
-  if (!missing.length) return records;
+  if (!missing.length) return totals;
 
   const credentials = squarecoilEstimateCredentials_();
-  if (!credentials.email || !credentials.password) return records;
+  if (!credentials.email || !credentials.password) return totals;
   const cookie = squarecoilEstimateLogin_(credentials.email, credentials.password);
   const searches = squarecoilEstimateGetBatch_(missing.map(jobNum => `/projects?q=${jobNum}`), cookie);
   const projects = [];
@@ -304,15 +289,15 @@ function squarecoilHoursByJob_(jobNums, forceRefresh, cacheOnly) {
   projects.forEach(({ jobNum }, index) => {
     const response = details[index];
     if (!response || response.getResponseCode() !== 200) return;
-    const hours = squarecoilHoursFromCostToDateHtml_(response.getContentText());
-    if (!hours) return;
-    const record = { ...hours, updatedAt: new Date().toISOString() };
-    records.set(jobNum, record);
+    const hours = squarecoilInstallHoursFromCostToDateHtml_(response.getContentText());
+    if (hours == null) return;
+    const record = { hours, updatedAt: new Date().toISOString() };
+    totals.set(jobNum, record.hours);
     if (cache) {
       try { cache.put(squarecoilEstimateCacheKey_(jobNum), JSON.stringify(record), SQUARECOIL_ESTIMATE_CACHE_SECONDS); }
       catch (error) { /* the live result remains usable */ }
     }
     squarecoilEstimateWriteStored_(jobNum, record);
   });
-  return records;
+  return totals;
 }

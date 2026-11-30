@@ -17,7 +17,7 @@ function backendContext({ rows, estimateTotals, estimateError } = {}) {
     normalizeCrew: values => values,
     normalizeStoredTruckAssignments_: () => ({}),
     recommendedInstallDays_: hours => hours > 10 ? 2 : hours > 0 ? 1 : null,
-    squarecoilHoursByJob_: (jobNums, forceRefresh, cacheOnly) => {
+    squarecoilInstallHoursByJob_: (jobNums, forceRefresh, cacheOnly) => {
       calls.push({ jobNums: [...jobNums], forceRefresh, cacheOnly });
       if (estimateError) throw estimateError;
       return estimateTotals || new Map();
@@ -43,7 +43,7 @@ test('unscheduled jobs receive cached SquareCoil install totals in one batch', (
   ];
   const backend = backendContext({
     rows,
-    estimateTotals: new Map([['260242', { hours: 20, installHours: 10 }], ['261170', { hours: 0, installHours: 0 }]]),
+    estimateTotals: new Map([['260242', 10], ['261170', 0]]),
   });
 
   const result = backend.context.getUnsched();
@@ -53,7 +53,7 @@ test('unscheduled jobs receive cached SquareCoil install totals in one batch', (
     forceRefresh: false,
     cacheOnly: true,
   }]);
-  assert.equal(result.jobs[0].estimated_install_hours, 20);
+  assert.equal(result.jobs[0].estimated_install_hours, 10);
   assert.equal('estimated_drive_hours' in result.jobs[0], false);
   assert.equal(result.jobs[0].recommended_install_days, 1);
   assert.equal(result.jobs[1].estimated_install_hours, 0);
@@ -78,7 +78,7 @@ test('unscheduled list rows and map cards display estimated install hours', () =
   assert.match(frontendSource, /function estimatedInstallHoursHTML\(job/);
   assert.match(frontendSource, /function unschedCardHTML\(job\)[\s\S]*estimatedInstallHoursHTML\(job/);
   assert.match(frontendSource, /id="item-unsched-\$\{i\}"[\s\S]*estimatedInstallHoursHTML\(job/);
-  assert.match(frontendSource, /Est\. total job hrs:/);
+  assert.match(frontendSource, /Est\. install hrs:/);
   assert.doesNotMatch(frontendSource, /Drive round trip:/);
   assert.doesNotMatch(frontendSource, /estimated_drive_hours/);
   assert.match(frontendSource, /Recommended:/);
@@ -128,16 +128,16 @@ test('cache-only SquareCoil reads use the durable last-known estimate without ne
     CacheService: { getScriptCache: () => ({ get: () => null, put: () => {} }) },
     PropertiesService: {
       getScriptProperties: () => ({
-        getProperty: key => key === 'SQUARECOIL_COST_TO_DATE_V1_260242' ? stored : '',
+        getProperty: key => key === 'SQUARECOIL_COST_TO_DATE_INSTALL_V1_260242' ? stored : '',
       }),
     },
     UrlFetchApp: { fetch: (...args) => fetches.push(args) },
   });
   vm.runInContext(squarecoilSource, context);
 
-  const totals = context.squarecoilHoursByJob_(['260242'], false, true);
+  const totals = context.squarecoilInstallHoursByJob_(['260242'], false, true);
 
-  assert.equal(totals.get('260242').hours, 102);
+  assert.equal(totals.get('260242'), 102);
   assert.equal(fetches.length, 0);
 });
 
@@ -155,9 +155,9 @@ test('resolved SquareCoil estimates are written to the durable last-known store'
   });
   vm.runInContext(squarecoilSource, context);
 
-  context.squarecoilEstimateWriteStored_('260242', { hours: 37.5, installHours: 12, updatedAt: new Date().toISOString() });
+  context.squarecoilEstimateWriteStored_('260242', { hours: 37.5, updatedAt: new Date().toISOString() });
 
-  const record = JSON.parse(stored.get('SQUARECOIL_COST_TO_DATE_V1_260242'));
+  const record = JSON.parse(stored.get('SQUARECOIL_COST_TO_DATE_INSTALL_V1_260242'));
   assert.equal(record.hours, 37.5);
   assert.match(record.updatedAt, /^\d{4}-\d{2}-\d{2}T/);
 });

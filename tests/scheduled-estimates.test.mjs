@@ -42,7 +42,7 @@ function scheduledContext({ estimateTotals, estimateError, includeNonInstall = f
     normalizeCrew: values => values,
     normalizeStoredTruckAssignments_: () => ({}),
     recommendedInstallDays_: hours => hours > 10 ? 2 : hours > 0 ? 1 : null,
-    squarecoilHoursByJob_: (jobNums, forceRefresh, cacheOnly) => {
+    squarecoilInstallHoursByJob_: (jobNums, forceRefresh, cacheOnly) => {
       calls.push({ jobNums: [...jobNums], forceRefresh, cacheOnly });
       if (estimateError) throw estimateError;
       return estimateTotals || new Map();
@@ -54,14 +54,14 @@ function scheduledContext({ estimateTotals, estimateError, includeNonInstall = f
 
 test('scheduled install jobs receive cached SquareCoil totals without looking up other job types', () => {
   const backend = scheduledContext({
-    estimateTotals: new Map([['260242', { hours: 20, installHours: 10 }]]),
+    estimateTotals: new Map([['260242', 10]]),
     includeNonInstall: true,
   });
 
   const result = backend.context.getJobs({ parameter: { from: '2026-11-03', to: '2026-11-03' } });
 
   assert.deepEqual(backend.calls, [{ jobNums: ['260242'], forceRefresh: false, cacheOnly: true }]);
-  assert.equal(result.jobs[0].estimated_install_hours, 20);
+  assert.equal(result.jobs[0].estimated_install_hours, 10);
   assert.equal('estimated_drive_hours' in result.jobs[0], false);
   assert.equal(result.jobs[0].recommended_install_days, 1);
   assert.equal(result.jobs[1].estimated_install_hours, null);

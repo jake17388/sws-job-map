@@ -67,7 +67,7 @@ test('rejected Squarecoil credentials are not stored or echoed', () => {
   assert.equal(JSON.stringify(result).includes('secret-value'), false);
 });
 
-test('a member login stores the project total and returns the installation subtotal for the KPI', () => {
+test('a member login stores only the installation subtotal', () => {
   const backend = squarecoilContext({
     SQUARECOIL_COST_TO_DATE_EMAIL: 'member@example.com',
     SQUARECOIL_COST_TO_DATE_PASSWORD: 'example-password',
@@ -122,10 +122,9 @@ test('a member login stores the project total and returns the installation subto
   assert.deepEqual(requests, [
     '/api/auth/login', '/projects', '/projects?q=261514', '/projects?q=261515', project + '?tab=cost-to-date',
   ].map(path => 'https://app.squarecoil.com' + path));
-  const record = JSON.parse(backend.values.SQUARECOIL_COST_TO_DATE_V1_261514);
-  assert.equal(record.hours, 20);
-  assert.equal(record.installHours, 12);
-  assert.equal(backend.values.SQUARECOIL_COST_TO_DATE_V1_261515, undefined);
+  const record = JSON.parse(backend.values.SQUARECOIL_COST_TO_DATE_INSTALL_V1_261514);
+  assert.equal(record.hours, 12);
+  assert.equal(backend.values.SQUARECOIL_COST_TO_DATE_INSTALL_V1_261515, undefined);
 });
 
 test('Squarecoil status and credential updates are admin-only routes', () => {
