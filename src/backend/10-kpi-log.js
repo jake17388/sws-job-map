@@ -724,11 +724,11 @@ function planKpiSync_(jobs, existingRows, jobHoursByNumber, options) {
   };
 }
 
-function planKpiJobHoursBackfill_(existingRows, jobHoursByNumber) {
+function planKpiJobHoursBackfill_(existingRows, jobHoursByNumber, jobColumn = 4, hoursColumn = KPI_TOTAL_JOB_HOURS_COLUMN) {
   let updated = 0;
   const values = (existingRows || []).map(row => {
-    const jobNum = String((row || [])[3] || '').trim();
-    const current = (row || [])[KPI_TOTAL_JOB_HOURS_COLUMN - 1];
+    const jobNum = String((row || [])[jobColumn - 1] || '').trim();
+    const current = (row || [])[hoursColumn - 1];
     if (!jobHoursByNumber || typeof jobHoursByNumber.has !== 'function' || !jobHoursByNumber.has(jobNum)) {
       return [current == null ? '' : current];
     }
@@ -897,11 +897,11 @@ function syncInstallJobsToKpi_(jobs, options) {
     ensureKpiKeyColumn_(sheet);
     let jobHoursByNumber = new Map();
     try {
-      jobHoursByNumber = squarecoilInstallHoursByJob_(
+      jobHoursByNumber = squarecoilTotalHoursByJob_(
         Array.from(new Set((currentJobs || []).map(job => String(job && job.num || '')).filter(Boolean)))
       );
     } catch (error) {
-      if (typeof Logger !== 'undefined') Logger.log(`Squarecoil install hours failed: ${error.message}`);
+      if (typeof Logger !== 'undefined') Logger.log(`Squarecoil Cost to Date lookup failed: ${error.message}`);
     }
     const lastRow = Math.max(sheet.getLastRow(), KPI_HEADER_ROW);
     const existingRows = lastRow >= KPI_FIRST_DATA_ROW
@@ -951,27 +951,26 @@ function syncInstallJobsToKpi_(jobs, options) {
 
 function refreshKpiJobTotals() {
   if (!isSquarecoilEstimateConfigured_()) {
-    return { success: false, error: 'Squarecoil credentials are not configured' };
+    return { success: false, error: 'Connect the new Squarecoil site in Job Map Settings first.' };
   }
   return withKpiWriteLease_(() => {
-    const sheet = getKpiSheet_();
-    ensureKpiKeyColumn_(sheet);
+    const sheet = getKpiReportSheet_();
     const lastRow = sheet.getLastRow();
-    if (lastRow < KPI_FIRST_DATA_ROW) return { success: true, jobs: 0, rows_updated: 0 };
-    const existingRows = sheet
-      .getRange(KPI_FIRST_DATA_ROW, 1, lastRow - KPI_FIRST_DATA_ROW + 1, KPI_COLUMN_COUNT)
-      .getValues();
+    if (lastRow < KPI_FIRST_DATA_ROW) {
+      return { success: true, jobs: 0, jobs_resolved: 0, rows_updated: 0 };
+    }
+    const columns = kpiReportColumnMap_(sheet, ['Job number', 'Total Estimated Job Hours']);
+    const jobColumn = columns['Job number'];
+    const hoursColumn = columns['Total Estimated Job Hours'];
+    const rowCount = lastRow - KPI_FIRST_DATA_ROW + 1;
+    const existingRows = sheet.getRange(KPI_FIRST_DATA_ROW, 1, rowCount, sheet.getLastColumn()).getValues();
     const jobNums = Array.from(new Set(existingRows
-      .map(row => String(row[3] || '').trim())
+      .map(row => String(row[jobColumn - 1] || '').trim())
       .filter(jobNum => /^\d{5,6}$/.test(jobNum))));
-    const jobHoursByNumber = squarecoilInstallHoursByJob_(jobNums, true);
-    const plan = planKpiJobHoursBackfill_(existingRows, jobHoursByNumber);
-    if (plan.values.length) {
-      sheet.getRange(KPI_FIRST_DATA_ROW, KPI_TOTAL_JOB_HOURS_COLUMN, plan.values.length, 1)
-        .setValues(plan.values);
-      setKpiCrewSizeFormulas_(sheet, KPI_FIRST_DATA_ROW, plan.values.length);
-      setKpiDayAllocationFormulas_(sheet, KPI_FIRST_DATA_ROW, plan.values.length);
-      setKpiEstimatedProjectHourFormulas_(sheet, KPI_FIRST_DATA_ROW, plan.values.length);
+    const jobHoursByNumber = squarecoilTotalHoursByJob_(jobNums, true);
+    const plan = planKpiJobHoursBackfill_(existingRows, jobHoursByNumber, jobColumn, hoursColumn);
+    if (plan.updated) {
+      sheet.getRange(KPI_FIRST_DATA_ROW, hoursColumn, rowCount, 1).setValues(plan.values);
     }
     return {
       success: true,

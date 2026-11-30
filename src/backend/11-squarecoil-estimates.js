@@ -1,51 +1,51 @@
-// ── Squarecoil estimate labor ────────────────────────────────────────────────
+// ── Squarecoil Cost to Date ────────────────────────────────────────────────
 // Credentials are stored only in Apps Script Script Properties. One login is
 // reused for the whole KPI sync, and resolved job totals are cached for six
 // hours so normal calendar refreshes do not repeatedly scrape Squarecoil.
-const SQUARECOIL_ESTIMATE_BASE_URL = 'https://summitwestsigns.squarecoil.net';
+const SQUARECOIL_ESTIMATE_BASE_URL = 'https://app.squarecoil.com';
 const SQUARECOIL_ESTIMATE_BATCH_SIZE = 15;
 const SQUARECOIL_ESTIMATE_CACHE_SECONDS = 21600;
-const SQUARECOIL_ESTIMATE_STORED_PREFIX = 'SQUARECOIL_INSTALL_HOURS_V1_';
+const SQUARECOIL_ESTIMATE_STORED_PREFIX = 'SQUARECOIL_COST_TO_DATE_V1_';
 
 function squarecoilEstimateCredentials_() {
   const properties = PropertiesService.getScriptProperties();
   return {
-    username: properties.getProperty('SQUARECOIL_USERNAME') || '',
-    password: properties.getProperty('SQUARECOIL_PASSWORD') || '',
+    email: properties.getProperty('SQUARECOIL_COST_TO_DATE_EMAIL') || '',
+    password: properties.getProperty('SQUARECOIL_COST_TO_DATE_PASSWORD') || '',
   };
 }
 
 function isSquarecoilEstimateConfigured_() {
   const credentials = squarecoilEstimateCredentials_();
-  return !!(credentials.username && credentials.password);
+  return !!(credentials.email && credentials.password);
 }
 
 function squarecoilEstimateConnectionStatus_() {
   return { configured: isSquarecoilEstimateConfigured_() };
 }
 
-function saveSquarecoilEstimateCredentials_(usernameValue, passwordValue) {
-  const username = String(usernameValue || '').trim();
+function saveSquarecoilEstimateCredentials_(emailValue, passwordValue) {
+  const email = String(emailValue || '').trim();
   const password = String(passwordValue || '');
-  if (!username || !password) {
+  if (!/^[^\s@]+@[^\s@]+$/.test(email) || !password) {
     return {
       success: false,
       configured: false,
-      error: 'Enter both the Squarecoil username and password.',
+      error: 'Enter your Squarecoil sign-in email and password.',
     };
   }
   try {
-    squarecoilEstimateLogin_(username, password);
+    squarecoilEstimateLogin_(email, password);
   } catch (error) {
     return {
       success: false,
       configured: false,
-      error: 'Squarecoil rejected the credentials. Check the username and password.',
+      error: error.squarecoilMessage || 'Squarecoil sign-in could not be verified. Try again.',
     };
   }
   PropertiesService.getScriptProperties().setProperties({
-    SQUARECOIL_USERNAME: username,
-    SQUARECOIL_PASSWORD: password,
+    SQUARECOIL_COST_TO_DATE_EMAIL: email,
+    SQUARECOIL_COST_TO_DATE_PASSWORD: password,
   }, false);
   return { success: true, configured: true };
 }
@@ -72,50 +72,32 @@ function squarecoilEstimateMergeCookies_(currentCookie, response) {
   return Object.keys(merged).map(key => `${key}=${merged[key]}`).join('; ');
 }
 
-function squarecoilEstimateUrl_(path) {
-  const value = String(path || '');
-  if (/^https:\/\//i.test(value)) return value;
-  return `${SQUARECOIL_ESTIMATE_BASE_URL}/${value.replace(/^\/+/, '')}`;
+function squarecoilEstimateGetRequest_(path, cookie) {
+  return {
+    url: SQUARECOIL_ESTIMATE_BASE_URL + path,
+    method: 'get',
+    headers: { Cookie: cookie, Accept: 'text/html' },
+    followRedirects: false,
+    muteHttpExceptions: true,
+  };
 }
 
 function squarecoilEstimateGet_(path, cookie) {
-  return UrlFetchApp.fetch(squarecoilEstimateUrl_(path), {
-    method: 'get',
-    headers: {
-      Cookie: cookie,
-      Accept: 'text/html,application/xhtml+xml',
-      'User-Agent': 'Mozilla/5.0 (compatible; SWS-Job-Map/1.0)',
-    },
-    followRedirects: false,
-    muteHttpExceptions: true,
-  });
-}
-
-function squarecoilEstimateNeedsSequentialRetry_(response) {
-  if (!response || response.getResponseCode() !== 200) return true;
-  return /<form[^>]+action=["']login\.php/i.test(response.getContentText());
+  const request = squarecoilEstimateGetRequest_(path, cookie);
+  return UrlFetchApp.fetch(request.url, request);
 }
 
 function squarecoilEstimateGetBatch_(paths, cookie) {
   const results = [];
   for (let index = 0; index < paths.length; index += SQUARECOIL_ESTIMATE_BATCH_SIZE) {
     const chunk = paths.slice(index, index + SQUARECOIL_ESTIMATE_BATCH_SIZE);
-    const requests = chunk.map(path => ({
-      url: squarecoilEstimateUrl_(path),
-      method: 'get',
-      headers: {
-        Cookie: cookie,
-        Accept: 'text/html,application/xhtml+xml',
-        'User-Agent': 'Mozilla/5.0 (compatible; SWS-Job-Map/1.0)',
-      },
-      followRedirects: false,
-      muteHttpExceptions: true,
-    }));
+    const requests = chunk.map(path => squarecoilEstimateGetRequest_(path, cookie));
     let responses;
     try { responses = UrlFetchApp.fetchAll(requests); }
     catch (error) { responses = chunk.map(() => null); }
     responses.forEach((response, responseIndex) => {
-      if (squarecoilEstimateNeedsSequentialRetry_(response)) {
+      const status = response && response.getResponseCode();
+      if (!status || status === 429 || status >= 500) {
         try { response = squarecoilEstimateGet_(chunk[responseIndex], cookie); }
         catch (error) { response = null; }
       }
@@ -125,40 +107,43 @@ function squarecoilEstimateGetBatch_(paths, cookie) {
   return results;
 }
 
-function squarecoilEstimateLogin_(username, password) {
-  const initial = UrlFetchApp.fetch(`${SQUARECOIL_ESTIMATE_BASE_URL}/login.php`, {
-    method: 'get',
-    followRedirects: false,
-    muteHttpExceptions: true,
-  });
-  let cookie = squarecoilEstimateMergeCookies_('', initial);
-  const login = UrlFetchApp.fetch(`${SQUARECOIL_ESTIMATE_BASE_URL}/login.php`, {
+function squarecoilSignInError_(message) {
+  const error = new Error(message);
+  error.squarecoilMessage = message;
+  return error;
+}
+
+function squarecoilEstimateLogin_(email, password) {
+  const boundary = 'Squarecoil-' + Utilities.getUuid();
+  const fields = Object.entries({ email, password });
+  const payload = fields.map(([name, value]) => (
+    `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`
+  )).join('') + `--${boundary}--\r\n`;
+  const login = UrlFetchApp.fetch(SQUARECOIL_ESTIMATE_BASE_URL + '/api/auth/login', {
     method: 'post',
-    payload: {
-      action: '1', username, password,
-      latlong: '', latlong_error: '', latitude: '', longitude: '',
-    },
+    contentType: 'multipart/form-data; boundary=' + boundary,
+    payload,
     headers: {
-      Cookie: cookie,
-      'User-Agent': 'Mozilla/5.0 (compatible; SWS-Job-Map/1.0)',
+      Accept: 'application/json',
+      Origin: SQUARECOIL_ESTIMATE_BASE_URL,
+      Referer: SQUARECOIL_ESTIMATE_BASE_URL + '/login',
     },
     followRedirects: false,
     muteHttpExceptions: true,
   });
-  cookie = squarecoilEstimateMergeCookies_(cookie, login);
-  const code = login.getResponseCode();
-  const location = squarecoilEstimateResponseHeader_(login, 'Location');
-  const authenticated = code >= 300 && code < 400 && location
-    ? squarecoilEstimateGet_(location, cookie)
-    : login;
-  cookie = squarecoilEstimateMergeCookies_(cookie, authenticated);
-  const html = authenticated.getContentText();
-  if (authenticated.getResponseCode() !== 200
-      || /<form[^>]+action=["']login\.php/i.test(html)
-      || !/(?:dashboard\.php|project\.php)/i.test(html)) {
-    throw new Error('Squarecoil rejected the login or changed its login flow');
+  const status = login.getResponseCode();
+  if (status === 400 || status === 401) {
+    throw squarecoilSignInError_('Squarecoil rejected the sign-in. Check your email and password.');
   }
-  return cookie;
+  const loginCookie = squarecoilEstimateMergeCookies_('', login);
+  if (status !== 200 || !loginCookie) {
+    throw squarecoilSignInError_('Squarecoil did not return a member session. Try again or check your sign-in method.');
+  }
+  const projects = squarecoilEstimateGet_('/projects', loginCookie);
+  if (projects.getResponseCode() !== 200 || !/aria-label=["']Search projects["']/i.test(projects.getContentText())) {
+    throw squarecoilSignInError_('Squarecoil sign-in could not be verified on the Projects page. Check that your member account can open Projects.');
+  }
+  return squarecoilEstimateMergeCookies_(loginCookie, projects);
 }
 
 function squarecoilDecodeTextForKpi_(value) {
@@ -173,22 +158,13 @@ function squarecoilDecodeTextForKpi_(value) {
     .trim();
 }
 
-function squarecoilEstimateIdsFromHtml_(html, jobNum) {
-  const normalized = String(html || '').replace(/&amp;/gi, '&');
-  const estimateIds = [];
-  const seen = new Set();
-  const hrefPattern = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
-  let match;
-  while ((match = hrefPattern.exec(normalized))) {
-    const href = match[1] || match[2] || match[3] || '';
-    if (!/project_estimates\.php\?/i.test(href)) continue;
-    const projectId = (href.match(/[?&]id=(\d+)/i) || [])[1] || '';
-    const estimateId = (href.match(/[?&]estimateid=(\d+)/i) || [])[1] || '';
-    if (projectId !== String(jobNum) || !estimateId || seen.has(estimateId)) continue;
-    seen.add(estimateId);
-    estimateIds.push(estimateId);
+function squarecoilProjectPathFromSearchHtml_(html, jobNum) {
+  const links = String(html || '').matchAll(/<a\b[^>]*\bhref\s*=\s*["'](\/projects\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})(?:\?[^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi);
+  const matches = new Set();
+  for (const [, projectPath, label] of links) {
+    if (squarecoilDecodeTextForKpi_(label) === String(jobNum)) matches.add(projectPath);
   }
-  return estimateIds;
+  return matches.size === 1 ? [...matches][0] : null;
 }
 
 function squarecoilTableRowsForKpi_(tableHtml) {
@@ -198,28 +174,37 @@ function squarecoilTableRowsForKpi_(tableHtml) {
   ));
 }
 
-function squarecoilIsInstallLaborLabel_(value) {
-  const label = String(value || '').toLowerCase().replace(/\s*\/\s*/g, ' / ').replace(/\s+/g, ' ').trim();
-  return /^install(?:ation)?(?:\b|\s*\()/.test(label) || label === 'loading / unloading';
+function squarecoilParseHours_(value) {
+  if (!value || !/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(value)) return null;
+  const hours = Number(value.replace(/,/g, ''));
+  return Number.isFinite(hours) ? hours : null;
 }
 
-function squarecoilInstallHoursFromEstimateHtml_(html) {
+function squarecoilHoursFromCostToDateHtml_(html) {
   const tables = String(html || '').match(/<table\b[^>]*>[\s\S]*?<\/table>/gi) || [];
-  for (let tableIndex = 0; tableIndex < tables.length; tableIndex += 1) {
-    const rows = squarecoilTableRowsForKpi_(tables[tableIndex]);
-    const headerIndex = rows.findIndex(row => {
-      const labels = row.map(cell => cell.toLowerCase());
-      return labels.includes('description') && labels.includes('notes') && labels.includes('hours');
+  for (const table of tables) {
+    const headerHtml = table.match(/<thead\b[^>]*>[\s\S]*?<\/thead>/i);
+    const [header] = squarecoilTableRowsForKpi_(headerHtml && headerHtml[0]);
+    if (!header) continue;
+    const labels = header.map(cell => cell.toLowerCase());
+    const department = labels.indexOf('department');
+    const estimated = labels.indexOf('estimated');
+    if (department < 0 || estimated < 0 || !labels.includes('actual')) continue;
+    const footer = table.match(/<tfoot\b[^>]*>[\s\S]*?<\/tfoot>/i);
+    const total = squarecoilTableRowsForKpi_(footer && footer[0])
+      .find(row => row[department]?.toLowerCase() === 'total');
+    const hours = squarecoilParseHours_(total && total[estimated]);
+    if (hours == null) continue;
+    const body = table.match(/<tbody\b[^>]*>[\s\S]*?<\/tbody>/i);
+    const installRows = squarecoilTableRowsForKpi_(body && body[0]).filter(row => {
+      const label = (row[department] || '').toLowerCase().replace(/\s*\/\s*/g, ' / ');
+      return /^install(?:ation)?\b/.test(label) || label === 'loading / unloading';
     });
-    if (headerIndex === -1) continue;
-    const header = rows[headerIndex].map(cell => cell.toLowerCase());
-    const descriptionIndex = header.indexOf('description');
-    const hoursIndex = header.indexOf('hours');
-    return rows.slice(headerIndex + 1).reduce((total, row) => {
-      if (!squarecoilIsInstallLaborLabel_(row[descriptionIndex])) return total;
-      const hours = Number(String(row[hoursIndex] || '').replace(/,/g, ''));
-      return Number.isFinite(hours) ? total + hours : total;
-    }, 0);
+    const installValues = installRows.map(row => squarecoilParseHours_(row[estimated]));
+    const installHours = body && installValues.every(value => value != null)
+      ? Math.round(installValues.reduce((sum, value) => sum + value, 0) * 100) / 100
+      : null;
+    return { hours, installHours };
   }
   return null;
 }
@@ -231,7 +216,7 @@ function squarecoilEstimateCache_() {
 }
 
 function squarecoilEstimateCacheKey_(jobNum) {
-  return `squarecoil_install_hours_v1_${jobNum}`;
+  return `squarecoil_cost_to_date_v1_${jobNum}`;
 }
 
 function squarecoilEstimateStoredKey_(jobNum) {
@@ -244,23 +229,22 @@ function squarecoilEstimateReadStored_(jobNum) {
     const properties = PropertiesService.getScriptProperties();
     const raw = properties.getProperty(squarecoilEstimateStoredKey_(jobNum));
     if (!raw) return null;
-    const record = JSON.parse(raw);
-    const hours = Number(record && record.hours);
-    if (!Number.isFinite(hours)) return null;
-    return { hours, updatedAt: String(record.updatedAt || '') };
+    return squarecoilEstimateParseRecord_(raw);
   } catch (error) {
     return null;
   }
 }
 
-function squarecoilEstimateWriteStored_(jobNum, hours) {
+function squarecoilEstimateParseRecord_(raw) {
+  const record = JSON.parse(raw);
+  if (!record || !Number.isFinite(record.hours) || record.hours < 0) return null;
+  return record;
+}
+
+function squarecoilEstimateWriteStored_(jobNum, record) {
   if (typeof PropertiesService === 'undefined') return;
   try {
-    const properties = PropertiesService.getScriptProperties();
-    properties.setProperty(squarecoilEstimateStoredKey_(jobNum), JSON.stringify({
-      hours,
-      updatedAt: new Date().toISOString(),
-    }));
+    PropertiesService.getScriptProperties().setProperty(squarecoilEstimateStoredKey_(jobNum), JSON.stringify(record));
   } catch (error) {
     // CacheService still keeps the live result available when persistence fails.
   }
@@ -272,80 +256,59 @@ function squarecoilEstimateStoredIsFresh_(record) {
     && Date.now() - updatedAt < SQUARECOIL_ESTIMATE_CACHE_SECONDS * 1000;
 }
 
-function squarecoilInstallHoursByJob_(jobNums, forceRefresh, cacheOnly) {
+function squarecoilTotalHoursByJob_(jobNums, forceRefresh) {
+  const records = squarecoilHoursByJob_(jobNums, forceRefresh);
+  return new Map(Array.from(records, ([jobNum, record]) => [jobNum, record.hours]));
+}
+
+function squarecoilHoursByJob_(jobNums, forceRefresh, cacheOnly) {
   const unique = Array.from(new Set((jobNums || [])
     .map(value => String(value || '').trim())
     .filter(value => /^\d{5,6}$/.test(value))));
-  const totals = new Map();
+  const records = new Map();
   const cache = squarecoilEstimateCache_();
   const missing = [];
   unique.forEach(jobNum => {
-    let cached = null;
-    if (!forceRefresh && cache) {
-      try { cached = cache.get(squarecoilEstimateCacheKey_(jobNum)); }
-      catch (error) { cached = null; }
-    }
-    if (!forceRefresh && cached != null && cached !== '' && Number.isFinite(Number(cached))) {
-      totals.set(jobNum, Number(cached));
-      return;
-    }
-    const stored = squarecoilEstimateReadStored_(jobNum);
-    if (!forceRefresh && stored && (cacheOnly || squarecoilEstimateStoredIsFresh_(stored))) {
-      totals.set(jobNum, stored.hours);
+    if (!forceRefresh) {
+      let cached = null;
       if (cache) {
-        try { cache.put(squarecoilEstimateCacheKey_(jobNum), String(stored.hours), SQUARECOIL_ESTIMATE_CACHE_SECONDS); }
-        catch (error) { /* the durable value remains usable */ }
+        try { cached = squarecoilEstimateParseRecord_(cache.get(squarecoilEstimateCacheKey_(jobNum))); }
+        catch (error) { /* fall back to the durable record */ }
       }
-      return;
+      const record = cached || squarecoilEstimateReadStored_(jobNum);
+      if (record && (cacheOnly || squarecoilEstimateStoredIsFresh_(record))) {
+        records.set(jobNum, record);
+        return;
+      }
     }
-    if (cacheOnly) {
-      if (stored) totals.set(jobNum, stored.hours);
-      return;
-    }
-    missing.push(jobNum);
+    if (!cacheOnly) missing.push(jobNum);
   });
-  if (cacheOnly || !missing.length) return totals;
+  if (!missing.length) return records;
 
   const credentials = squarecoilEstimateCredentials_();
-  if (!credentials.username || !credentials.password) return totals;
-  const cookie = squarecoilEstimateLogin_(credentials.username, credentials.password);
-  const listResponses = squarecoilEstimateGetBatch_(
-    missing.map(jobNum => `project_estimates.php?id=${encodeURIComponent(jobNum)}`),
-    cookie,
-  );
-  const details = [];
-  const state = {};
+  if (!credentials.email || !credentials.password) return records;
+  const cookie = squarecoilEstimateLogin_(credentials.email, credentials.password);
+  const searches = squarecoilEstimateGetBatch_(missing.map(jobNum => `/projects?q=${jobNum}`), cookie);
+  const projects = [];
   missing.forEach((jobNum, index) => {
-    const response = listResponses[index];
+    const response = searches[index];
     if (!response || response.getResponseCode() !== 200) return;
-    const estimateIds = squarecoilEstimateIdsFromHtml_(response.getContentText(), jobNum);
-    state[jobNum] = { total: 0, failed: false, expected: estimateIds.length };
-    estimateIds.forEach(estimateId => details.push({ jobNum, estimateId }));
+    const projectPath = squarecoilProjectPathFromSearchHtml_(response.getContentText(), jobNum);
+    if (projectPath) projects.push({ jobNum, path: projectPath + '?tab=cost-to-date' });
   });
-  const detailResponses = squarecoilEstimateGetBatch_(details.map(item => (
-    `project_estimates.php?id=${encodeURIComponent(item.jobNum)}&estimateid=${encodeURIComponent(item.estimateId)}`
-  )), cookie);
-  details.forEach((item, index) => {
-    const response = detailResponses[index];
-    const jobState = state[item.jobNum];
-    if (!response || response.getResponseCode() !== 200) {
-      jobState.failed = true;
-      return;
-    }
-    const hours = squarecoilInstallHoursFromEstimateHtml_(response.getContentText());
-    if (hours == null) jobState.failed = true;
-    else jobState.total += hours;
-  });
-  Object.keys(state).forEach(jobNum => {
-    const jobState = state[jobNum];
-    if (jobState.failed) return;
-    const total = Math.round(jobState.total * 100) / 100;
-    totals.set(jobNum, total);
+  const details = squarecoilEstimateGetBatch_(projects.map(project => project.path), cookie);
+  projects.forEach(({ jobNum }, index) => {
+    const response = details[index];
+    if (!response || response.getResponseCode() !== 200) return;
+    const hours = squarecoilHoursFromCostToDateHtml_(response.getContentText());
+    if (!hours) return;
+    const record = { ...hours, updatedAt: new Date().toISOString() };
+    records.set(jobNum, record);
     if (cache) {
-      try { cache.put(squarecoilEstimateCacheKey_(jobNum), String(total), SQUARECOIL_ESTIMATE_CACHE_SECONDS); }
+      try { cache.put(squarecoilEstimateCacheKey_(jobNum), JSON.stringify(record), SQUARECOIL_ESTIMATE_CACHE_SECONDS); }
       catch (error) { /* the live result remains usable */ }
     }
-    squarecoilEstimateWriteStored_(jobNum, total);
+    squarecoilEstimateWriteStored_(jobNum, record);
   });
-  return totals;
+  return records;
 }

@@ -39,10 +39,10 @@ function installKpiCalendarContext_() {
 
 function refreshJobMapEstimatedHours_() {
   if (!isSquarecoilEstimateConfigured_()) {
-    return { success: false, error: 'Squarecoil credentials are not configured' };
+    return { success: false, error: 'Connect the new Squarecoil site in Job Map Settings first.' };
   }
   const current = currentJobEstimateContext_();
-  const totals = squarecoilInstallHoursByJob_(current.jobNums, true);
+  const totals = squarecoilTotalHoursByJob_(current.jobNums, true);
   return {
     success: true,
     jobs_requested: current.jobNums.length,

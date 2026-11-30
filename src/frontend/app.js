@@ -3,7 +3,7 @@
 const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwbVJqFkNCzb9QS2HU950x0164bPS3DNDjehotGbjTV_WDc8lC6G7PXXfvfVizVVvml/exec';
 // Bump this on every deploy — shown in the app footer and used to detect
 // when the installed iOS home-screen app is running stale cached code.
-const APP_VERSION = '2026.11.25.1';
+const APP_VERSION = '2026.11.30.1';
  
 const COLORS = { install:'#3aad6e', service:'#4169E1', excavation:'#FFBF00', unscheduled:'#DC143C' };
 const SCHED_PIN = '#1e4589'; // matches the SWS brand navy used in the header
@@ -339,29 +339,24 @@ function loadSquarecoilSettings() {
 }
 function saveSquarecoilSettings() {
   if (!isAdmin()) return;
-  const username = document.getElementById('squarecoil-username').value.trim();
+  const email = document.getElementById('squarecoil-email').value.trim();
   const passwordInput = document.getElementById('squarecoil-password');
   const password = passwordInput.value;
   const status = document.getElementById('squarecoil-settings-status');
   const button = document.getElementById('squarecoil-save-button');
-  if (!username || !password) {
-    status.textContent = 'Enter both the SquareCoil username and password.';
+  if (!email || !password) {
+    status.textContent = 'Enter your SquareCoil sign-in email and password.';
     return;
   }
   button.disabled = true;
   status.textContent = 'Verifying credentials…';
-  scriptPost({ action: 'saveSquarecoilEstimateCredentials', username, password })
+  scriptPost({ action: 'saveSquarecoilEstimateCredentials', email, password })
     .then(result => {
       if (!result.success) throw new Error(result.error || 'SquareCoil could not be connected.');
       document.getElementById('squarecoil-password').value = '';
       status.textContent = 'Connected. Refreshing estimated job hours…';
       loadSquarecoilSettings();
-      return scriptPost({ action: 'refreshKpiJobTotals' });
-    })
-    .then(refresh => {
-      status.textContent = refresh && refresh.success
-        ? `Connected. Updated ${refresh.rows_updated || 0} KPI rows.`
-        : 'Connected. The hourly sync will retry the job-hour refresh.';
+      return refreshSquarecoilEstimatedHours();
     })
     .catch(error => {
       status.textContent = error && error.message
@@ -377,7 +372,7 @@ function refreshSquarecoilEstimatedHours() {
   button.disabled = true;
   button.textContent = 'Refreshing estimated hours…';
   status.textContent = 'Contacting SquareCoil. This may take a moment…';
-  scriptPost({ action: 'refreshJobMapEstimatedHours' })
+  return scriptPost({ action: 'refreshJobMapEstimatedHours' })
     .then(result => {
       if (!result || result.error || result.success === false) {
         throw new Error(result && result.error || 'Estimated hours could not be refreshed.');
@@ -385,8 +380,10 @@ function refreshSquarecoilEstimatedHours() {
       status.textContent = `Resolved ${result.jobs_resolved || 0} of ${result.jobs_requested || 0} jobs. Reloading the map…`;
       return Promise.all([loadJobs(), loadUnscheduled()]).then(() => result);
     })
-    .then(result => {
-      status.textContent = `Estimated hours refreshed for ${result.jobs_resolved || 0} jobs.`;
+    .then(async map => {
+      const kpi = await scriptPost({ action: 'refreshKpiJobTotals' });
+      if (!kpi || !kpi.success) throw new Error(kpi?.error || 'KPI estimated hours could not be refreshed.');
+      status.textContent = `Map: ${map.jobs_resolved} of ${map.jobs_requested} jobs resolved. KPI: ${kpi.jobs_resolved || 0} of ${kpi.jobs} jobs resolved, ${kpi.rows_updated} rows updated.`;
     })
     .catch(error => {
       status.textContent = error && error.message

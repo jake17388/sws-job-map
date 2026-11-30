@@ -25,27 +25,24 @@ function getJobs(e) {
 }
 
 function attachScheduledEstimatedHours_(jobs) {
-  const totals = new Map();
-  if (typeof squarecoilInstallHoursByJob_ === 'function') {
+  let estimates = new Map();
+  if (typeof squarecoilHoursByJob_ === 'function') {
     try {
       const installJobNums = jobs
         .filter(job => String(job.type || '').toLowerCase() === 'install')
         .map(job => job.num);
-      const resolved = squarecoilInstallHoursByJob_(installJobNums, false, true);
-      resolved.forEach((hours, jobNum) => totals.set(String(jobNum), hours));
+      estimates = squarecoilHoursByJob_(installJobNums, false, true);
     } catch (error) {
       console.warn('Could not load SquareCoil estimates for scheduled jobs:', error.message);
     }
   }
   return jobs.map(job => {
-    const estimatedInstallHours = totals.has(String(job.num))
-      ? totals.get(String(job.num))
-      : null;
+    const estimate = estimates.get(String(job.num ?? '').trim());
     return {
       ...job,
-      estimated_install_hours: estimatedInstallHours,
+      estimated_install_hours: estimate?.hours ?? null,
       recommended_install_days: typeof recommendedInstallDays_ === 'function'
-        ? recommendedInstallDays_(estimatedInstallHours)
+        ? recommendedInstallDays_(estimate?.installHours)
         : null,
     };
   });

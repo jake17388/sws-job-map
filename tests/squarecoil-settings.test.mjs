@@ -18,6 +18,7 @@ function squarecoilContext(initial = {}) {
       getScriptProperties() {
         return {
           getProperty: key => values[key] || '',
+          setProperty(key, value) { values[key] = value; },
           setProperties(next) {
             writes.push({ ...next });
             Object.assign(values, next);
@@ -33,17 +34,17 @@ function squarecoilContext(initial = {}) {
 test('valid Squarecoil credentials are verified before being stored', () => {
   const backend = squarecoilContext();
   const attempts = [];
-  backend.context.squarecoilEstimateLogin_ = (username, password) => {
-    attempts.push([username, password]);
+  backend.context.squarecoilEstimateLogin_ = (email, password) => {
+    attempts.push([email, password]);
     return 'authenticated-cookie';
   };
 
-  const result = backend.context.saveSquarecoilEstimateCredentials_(' install.admin ', 'secret-value');
+  const result = backend.context.saveSquarecoilEstimateCredentials_(' install.admin@example.com ', 'secret-value');
 
-  assert.deepEqual(attempts, [['install.admin', 'secret-value']]);
+  assert.deepEqual(attempts, [['install.admin@example.com', 'secret-value']]);
   assert.deepEqual(backend.writes, [{
-    SQUARECOIL_USERNAME: 'install.admin',
-    SQUARECOIL_PASSWORD: 'secret-value',
+    SQUARECOIL_COST_TO_DATE_EMAIL: 'install.admin@example.com',
+    SQUARECOIL_COST_TO_DATE_PASSWORD: 'secret-value',
   }]);
   assert.deepEqual(JSON.parse(JSON.stringify(result)), { success: true, configured: true });
   assert.equal(JSON.stringify(result).includes('secret-value'), false);
@@ -55,15 +56,67 @@ test('rejected Squarecoil credentials are not stored or echoed', () => {
     throw new Error('remote failure containing secret-value');
   };
 
-  const result = backend.context.saveSquarecoilEstimateCredentials_('install.admin', 'secret-value');
+  const result = backend.context.saveSquarecoilEstimateCredentials_('install.admin@example.com', 'secret-value');
 
   assert.deepEqual(backend.writes, []);
   assert.deepEqual(JSON.parse(JSON.stringify(result)), {
     success: false,
     configured: false,
-    error: 'Squarecoil rejected the credentials. Check the username and password.',
+    error: 'Squarecoil sign-in could not be verified. Try again.',
   });
   assert.equal(JSON.stringify(result).includes('secret-value'), false);
+});
+
+test('a member login resolves and stores the Cost to Date total for the exact job', () => {
+  const backend = squarecoilContext({
+    SQUARECOIL_COST_TO_DATE_EMAIL: 'member@example.com',
+    SQUARECOIL_COST_TO_DATE_PASSWORD: 'example-password',
+  });
+  const project = '/projects/11111111-1111-4111-8111-111111111111';
+  const response = (html, headers = {}) => ({
+    getContentText: () => html,
+    getResponseCode: () => 200,
+    getAllHeaders: () => headers,
+  });
+  const requests = [];
+  backend.context.Utilities = { getUuid: () => 'test-boundary' };
+  backend.context.UrlFetchApp = {
+    fetch(url, options) {
+      requests.push(url);
+      if (url.endsWith('/api/auth/login')) {
+        assert.equal(options.method, 'post');
+        assert.equal(options.followRedirects, false);
+        assert.match(options.contentType, /^multipart\/form-data/);
+        assert.ok(options.payload.includes('name="email"\r\n\r\nmember@example.com'));
+        return response('{}', { 'Set-Cookie': ['session.0=a; Path=/', 'session.1=b; Path=/'] });
+      }
+      assert.equal(options.headers.Cookie, 'session.0=a; session.1=b');
+      return response('<input aria-label="Search projects">');
+    },
+    fetchAll(items) {
+      return items.map(({ url, headers }) => {
+        requests.push(url);
+        assert.equal(headers.Cookie, 'session.0=a; session.1=b');
+        if (url.endsWith('/projects?q=261514')) {
+          return response(`<a href="${project}?from=q%3D261514">261514</a>`);
+        }
+        if (url.endsWith('/projects?q=261515')) return response('<p>No projects match.</p>');
+        return response(`<table>
+          <thead><tr><th>Department</th><th>Estimate notes</th><th>Estimated</th><th>Actual</th></tr></thead>
+          <tfoot><tr><td>Total</td><td></td><td>20.00</td><td>0.00</td></tr></tfoot>
+        </table>`);
+      });
+    },
+  };
+
+  const totals = backend.context.squarecoilTotalHoursByJob_(['261514', '261515', '261514'], true);
+
+  assert.deepEqual([...totals], [['261514', 20]]);
+  assert.deepEqual(requests, [
+    '/api/auth/login', '/projects', '/projects?q=261514', '/projects?q=261515', project + '?tab=cost-to-date',
+  ].map(path => 'https://app.squarecoil.com' + path));
+  assert.equal(JSON.parse(backend.values.SQUARECOIL_COST_TO_DATE_V1_261514).hours, 20);
+  assert.equal(backend.values.SQUARECOIL_COST_TO_DATE_V1_261515, undefined);
 });
 
 test('Squarecoil status and credential updates are admin-only routes', () => {
@@ -78,8 +131,8 @@ test('Squarecoil status and credential updates are admin-only routes', () => {
       : token === 'viewer-token' ? { name: 'Viewer', role: 'viewer' } : null,
     isAdmin_: actor => !!actor && actor.role === 'admin',
     squarecoilEstimateConnectionStatus_: () => ({ configured: true }),
-    saveSquarecoilEstimateCredentials_: (username, password) => {
-      calls.push([username, password]);
+    saveSquarecoilEstimateCredentials_: (email, password) => {
+      calls.push([email, password]);
       return { success: true, configured: true };
     },
     refreshJobMapEstimatedHours_: () => {
@@ -101,7 +154,7 @@ test('Squarecoil status and credential updates are admin-only routes', () => {
     JSON.parse(JSON.stringify(context.doPost({ postData: { contents: JSON.stringify({
       action: 'saveSquarecoilEstimateCredentials',
       token: 'viewer-token',
-      username: 'viewer',
+      email: 'viewer@example.com',
       password: 'secret-value',
     }) } }))),
     { error: 'forbidden' },
@@ -110,12 +163,12 @@ test('Squarecoil status and credential updates are admin-only routes', () => {
     context.doPost({ postData: { contents: JSON.stringify({
       action: 'saveSquarecoilEstimateCredentials',
       token: 'admin-token',
-      username: 'install.admin',
+      email: 'install.admin@example.com',
       password: 'secret-value',
     }) } }),
     { success: true, configured: true },
   );
-  assert.deepEqual(calls, [['install.admin', 'secret-value']]);
+  assert.deepEqual(calls, [['install.admin@example.com', 'secret-value']]);
   assert.deepEqual(
     JSON.parse(JSON.stringify(context.doPost({ postData: { contents: JSON.stringify({
       action: 'refreshJobMapEstimatedHours',
@@ -135,7 +188,7 @@ test('Squarecoil status and credential updates are admin-only routes', () => {
 
 test('settings provide an admin-only password form without prefilled secrets', () => {
   assert.match(htmlSource, /id="squarecoil-settings-card"[^>]+hidden/);
-  assert.match(htmlSource, /id="squarecoil-username"[^>]+autocomplete="username"/);
+  assert.match(htmlSource, /id="squarecoil-email"[^>]+autocomplete="username"/);
   assert.match(htmlSource, /id="squarecoil-password"[^>]+type="password"[^>]+autocomplete="current-password"/);
   assert.match(htmlSource, /onclick="saveSquarecoilSettings\(\)"/);
   assert.match(htmlSource, /id="squarecoil-refresh-button"[^>]+onclick="refreshSquarecoilEstimatedHours\(\)"/);

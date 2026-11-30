@@ -184,7 +184,7 @@ test('hourly KPI refresh imports UKG hours without blocking calendar sync failur
     Logger: { log: message => calls.push(['log', message]) },
     fetchCalendarEvents: () => [{ num: '260101' }],
     getUnscheduledJobs_: () => [],
-    squarecoilInstallHoursByJob_: () => new Map(),
+    squarecoilTotalHoursByJob_: () => new Map(),
     syncInstallJobsToKpi_: () => ({ success: true, created: 1 }),
     syncUkgDailyHoursFromEmail_: () => ({ success: true, updated: 4 }),
   });

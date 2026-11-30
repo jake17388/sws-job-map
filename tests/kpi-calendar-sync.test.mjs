@@ -205,34 +205,74 @@ test('recommended install days allow one long first day then use nine-hour days'
   assert.equal(context.recommendedInstallDays_(18.01), 3);
 });
 
-test('Squarecoil estimate pages sum install labor and exclude project management', () => {
+test('Squarecoil Cost to Date reads the Estimated footer for all departments, including zero', () => {
   const context = backendContext();
   const html = `
     <table>
-      <tr><th>Description</th><th>Notes</th><th>Hours</th><th>Rate</th><th>Amount</th></tr>
-      <tr><td>Project management</td><td></td><td>2</td><td></td><td></td></tr>
-      <tr><td>Installation</td><td></td><td>12</td><td></td><td></td></tr>
-      <tr><td>Install (2)</td><td></td><td>1.5</td><td></td><td></td></tr>
-      <tr><td>Installation&nbsp; work truck</td><td></td><td>12</td><td></td><td></td></tr>
-      <tr><td>Installation Bucket truck</td><td></td><td>12</td><td></td><td></td></tr>
-      <tr><td>Installation Crane Truck</td><td></td><td>0</td><td></td><td></td></tr>
-      <tr><td>Loading / Unloading</td><td></td><td>2</td><td></td><td></td></tr>
-      <tr><td>Electrician</td><td></td><td>4</td><td></td><td></td></tr>
-      <tr><td>Total</td><td></td><td>45.5</td><td></td><td></td></tr>
+      <thead><tr><th>Department</th><th>Estimate notes</th><th>Estimated</th><th>Actual</th></tr></thead>
+      <tbody>
+        <tr><td>Permitting</td><td></td><td>4.00</td><td>2.00</td></tr>
+        <tr><td>Project management</td><td></td><td>2.00</td><td>2.00</td></tr>
+        <tr><td>File Prep</td><td></td><td>2.00</td><td>0.00</td></tr>
+        <tr><td>Installation</td><td></td><td>6.00</td><td>1.00</td></tr>
+        <tr><td>Installation Bucket truck</td><td></td><td>6.00</td><td>0.00</td></tr>
+      </tbody>
+      <tfoot><tr><td>Total</td><td></td><td>20.00</td><td>5.00</td></tr></tfoot>
     </table>`;
 
-  assert.equal(context.squarecoilInstallHoursFromEstimateHtml_(html), 39.5);
+  assert.equal(context.squarecoilHoursFromCostToDateHtml_(html).hours, 20);
+  assert.equal(context.squarecoilHoursFromCostToDateHtml_(html).installHours, 12);
+  assert.equal(context.squarecoilHoursFromCostToDateHtml_(html.replace('20.00', '0.00')).hours, 0);
+  assert.equal(context.squarecoilHoursFromCostToDateHtml_(html.replace('20.00', '1,234.50')).hours, 1234.5);
+  assert.equal(context.squarecoilHoursFromCostToDateHtml_(html.replace('20.00', '—')), null);
+  assert.equal(context.squarecoilHoursFromCostToDateHtml_(html.replace(/<tfoot.*<\/tfoot>/, '')), null);
 });
 
-test('Squarecoil estimate list parsing returns unique estimate ids for the job', () => {
+test('Squarecoil project search requires an unambiguous exact job-number link', () => {
   const context = backendContext();
+  const project = '/projects/11111111-1111-4111-8111-111111111111';
+  const other = '/projects/22222222-2222-4222-8222-222222222222';
   const html = `
-    <a href="project_estimates.php?id=260242&amp;estimateid=19811">260242-03</a>
-    <a href='project_estimates.php?estimateid=19812&amp;id=260242'>260242-04</a>
-    <a href="project_estimates.php?id=260242&amp;estimateid=19811">duplicate</a>
-    <a href="project_estimates.php?id=999999&amp;estimateid=77">other job</a>`;
+    <a href="${other}?from=q%3D261514">1261514</a>
+    <a href="${project}?from=q%3D261514">261514</a>
+    <a href="${project}">SalonCentric #5716</a>
+    <a href="https://example.com${other}">261514</a>`;
 
-  assert.deepEqual(Array.from(context.squarecoilEstimateIdsFromHtml_(html, '260242')), ['19811', '19812']);
+  assert.equal(context.squarecoilProjectPathFromSearchHtml_(html, '261514'), project);
+  assert.equal(context.squarecoilProjectPathFromSearchHtml_(html, '261515'), null);
+  assert.equal(context.squarecoilProjectPathFromSearchHtml_(html + `<a href="${other}">261514</a>`, '261514'), null);
+});
+
+test('manual Squarecoil refresh writes estimated hours by header after columns shift', () => {
+  const context = backendContext();
+  const writes = [];
+  const rows = [
+    ['Job number', 'Inserted column', 'Total Estimated Job Hours', 'Estimated Project Hours (Day)'],
+    ['876543', 'keep this', '', 7],
+    ['876544', '', 12, 6],
+  ];
+  context.isSquarecoilEstimateConfigured_ = () => true;
+  context.getKpiReportSheet_ = () => ({
+    getLastRow: () => rows.length,
+    getLastColumn: () => rows[0].length,
+    getRange(row, column, count, width) {
+      return {
+        getValues: () => rows.slice(row - 1, row - 1 + count).map(values => values.slice(column - 1, column - 1 + width)),
+        setValues: values => writes.push({ row, column, values: Array.from(values, value => value[0]) }),
+      };
+    },
+  });
+  context.squarecoilTotalHoursByJob_ = (jobs, forceRefresh) => {
+    assert.deepEqual(Array.from(jobs), ['876543', '876544']);
+    assert.equal(forceRefresh, true);
+    return new Map([['876543', 20]]);
+  };
+
+  const result = context.refreshKpiJobTotals();
+
+  assert.equal(result.jobs_resolved, 1);
+  assert.equal(result.rows_updated, 1);
+  assert.deepEqual(writes, [{ row: 2, column: 3, values: [20, 12] }]);
 });
 
 test('the Install Log starts with its native table header in row one', () => {
@@ -565,7 +605,7 @@ test('fast calendar reconciliation skips slow estimate lookups', () => {
   let squarecoilLookups = 0;
   const context = backendContext();
   context.syncInstallCalendarJobsToKpi_ = () => ({ success: true, created: 0 });
-  context.squarecoilInstallHoursByJob_ = () => {
+  context.squarecoilTotalHoursByJob_ = () => {
     squarecoilLookups += 1;
     return new Map();
   };
@@ -941,7 +981,7 @@ test('calendar changes use a fast calendar-only sync with a five-minute fallback
     getUnscheduledJobs_() {
       return [{ job_num: '654321' }];
     },
-    squarecoilInstallHoursByJob_(jobNums, forceRefresh) {
+    squarecoilTotalHoursByJob_(jobNums, forceRefresh) {
       estimateRefreshes.push({ jobNums: [...jobNums], forceRefresh });
       return new Map();
     },
@@ -1005,7 +1045,7 @@ test('manual estimate refresh force-loads current scheduled and unscheduled job 
     isSquarecoilEstimateConfigured_: () => true,
     fetchCalendarEvents: () => [job(), job({ num: '123456' })],
     getUnscheduledJobs_: () => [{ job_num: '654321' }, { job_num: 'bad' }],
-    squarecoilInstallHoursByJob_(jobNums, forceRefresh) {
+    squarecoilTotalHoursByJob_(jobNums, forceRefresh) {
       estimateRefreshes.push({ jobNums: [...jobNums], forceRefresh });
       return new Map([['123456', 42], ['654321', 18]]);
     },

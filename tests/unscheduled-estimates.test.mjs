@@ -17,7 +17,7 @@ function backendContext({ rows, estimateTotals, estimateError } = {}) {
     normalizeCrew: values => values,
     normalizeStoredTruckAssignments_: () => ({}),
     recommendedInstallDays_: hours => hours > 10 ? 2 : hours > 0 ? 1 : null,
-    squarecoilInstallHoursByJob_: (jobNums, forceRefresh, cacheOnly) => {
+    squarecoilHoursByJob_: (jobNums, forceRefresh, cacheOnly) => {
       calls.push({ jobNums: [...jobNums], forceRefresh, cacheOnly });
       if (estimateError) throw estimateError;
       return estimateTotals || new Map();
@@ -43,7 +43,7 @@ test('unscheduled jobs receive cached SquareCoil install totals in one batch', (
   ];
   const backend = backendContext({
     rows,
-    estimateTotals: new Map([['260242', 10], ['261170', 0]]),
+    estimateTotals: new Map([['260242', { hours: 20, installHours: 10 }], ['261170', { hours: 0, installHours: 0 }]]),
   });
 
   const result = backend.context.getUnsched();
@@ -53,7 +53,7 @@ test('unscheduled jobs receive cached SquareCoil install totals in one batch', (
     forceRefresh: false,
     cacheOnly: true,
   }]);
-  assert.equal(result.jobs[0].estimated_install_hours, 10);
+  assert.equal(result.jobs[0].estimated_install_hours, 20);
   assert.equal('estimated_drive_hours' in result.jobs[0], false);
   assert.equal(result.jobs[0].recommended_install_days, 1);
   assert.equal(result.jobs[1].estimated_install_hours, 0);
@@ -86,14 +86,14 @@ test('unscheduled list rows and map cards display estimated install hours', () =
   assert.match(frontendSource, /estimated_install_hours/);
 });
 
-test('SquareCoil batch requests retry sequentially when the session is rejected', () => {
+test('SquareCoil batch requests retry sequentially after a transient server error', () => {
   const batchResponse = {
-    getResponseCode: () => 200,
-    getContentText: () => '<form action="login.php"><input name="username"></form>',
+    getResponseCode: () => 503,
+    getContentText: () => 'Service unavailable',
   };
   const authenticatedResponse = {
     getResponseCode: () => 200,
-    getContentText: () => '<a href="project_estimates.php?id=261170&estimateid=23304">261170-03</a>',
+    getContentText: () => '<a href="/projects/11111111-1111-4111-8111-111111111111">261170</a>',
   };
   const sequentialRequests = [];
   const context = vm.createContext({
@@ -110,11 +110,11 @@ test('SquareCoil batch requests retry sequentially when the session is rejected'
   });
   vm.runInContext(squarecoilSource, context);
 
-  const responses = context.squarecoilEstimateGetBatch_(['project_estimates.php?id=261170'], 'session=abc');
+  const responses = context.squarecoilEstimateGetBatch_(['/projects?q=261170'], 'session=abc');
 
-  assert.match(responses[0].getContentText(), /estimateid=23304/);
+  assert.match(responses[0].getContentText(), />261170</);
   assert.equal(sequentialRequests.length, 1);
-  assert.match(sequentialRequests[0].url, /project_estimates\.php\?id=261170$/);
+  assert.match(sequentialRequests[0].url, /\/projects\?q=261170$/);
   assert.equal(sequentialRequests[0].options.headers.Cookie, 'session=abc');
 });
 
@@ -128,16 +128,16 @@ test('cache-only SquareCoil reads use the durable last-known estimate without ne
     CacheService: { getScriptCache: () => ({ get: () => null, put: () => {} }) },
     PropertiesService: {
       getScriptProperties: () => ({
-        getProperty: key => key === 'SQUARECOIL_INSTALL_HOURS_V1_260242' ? stored : '',
+        getProperty: key => key === 'SQUARECOIL_COST_TO_DATE_V1_260242' ? stored : '',
       }),
     },
     UrlFetchApp: { fetch: (...args) => fetches.push(args) },
   });
   vm.runInContext(squarecoilSource, context);
 
-  const totals = context.squarecoilInstallHoursByJob_(['260242'], false, true);
+  const totals = context.squarecoilHoursByJob_(['260242'], false, true);
 
-  assert.equal(totals.get('260242'), 102);
+  assert.equal(totals.get('260242').hours, 102);
   assert.equal(fetches.length, 0);
 });
 
@@ -155,9 +155,9 @@ test('resolved SquareCoil estimates are written to the durable last-known store'
   });
   vm.runInContext(squarecoilSource, context);
 
-  context.squarecoilEstimateWriteStored_('260242', 37.5);
+  context.squarecoilEstimateWriteStored_('260242', { hours: 37.5, installHours: 12, updatedAt: new Date().toISOString() });
 
-  const record = JSON.parse(stored.get('SQUARECOIL_INSTALL_HOURS_V1_260242'));
+  const record = JSON.parse(stored.get('SQUARECOIL_COST_TO_DATE_V1_260242'));
   assert.equal(record.hours, 37.5);
   assert.match(record.updatedAt, /^\d{4}-\d{2}-\d{2}T/);
 });

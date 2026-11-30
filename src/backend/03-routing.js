@@ -96,15 +96,25 @@ function doPost(e) {
   }
   if (data.action === 'refreshKpiJobTotals') {
     if (!isAdmin_(actor)) return json({ error: 'forbidden' });
-    return json(refreshKpiJobTotals());
+    try {
+      return json(refreshKpiJobTotals());
+    } catch (error) {
+      if (!error.squarecoilMessage) throw error;
+      return json({ success: false, error: error.squarecoilMessage });
+    }
   }
   if (data.action === 'refreshJobMapEstimatedHours') {
     if (!isAdmin_(actor)) return json({ error: 'forbidden' });
-    return json(refreshJobMapEstimatedHours_());
+    try {
+      return json(refreshJobMapEstimatedHours_());
+    } catch (error) {
+      if (!error.squarecoilMessage) throw error;
+      return json({ success: false, error: error.squarecoilMessage });
+    }
   }
   if (data.action === 'saveSquarecoilEstimateCredentials') {
     if (!isAdmin_(actor)) return json({ error: 'forbidden' });
-    return json(saveSquarecoilEstimateCredentials_(data.username, data.password));
+    return json(saveSquarecoilEstimateCredentials_(data.email, data.password));
   }
   return json({ error: 'unknown action' });
 }
