@@ -26,6 +26,7 @@ const KPI_SYNC_STATUS_CONNECTIONS = Object.freeze([
   'Install Calendar',
   'UKG Hours',
   'Fleetio',
+  'SquareCoil Prices',
 ]);
 const KPI_HOUR_HEADERS = [
   'Total Estimated Job Hours',
@@ -101,6 +102,12 @@ function installKpiSyncStatusDetails_(connection, result) {
   if (connection === 'Install Calendar') {
     return `Created ${Number(result.created || 0)}; updated ${Number(result.filled || 0)}; removed ${Number(result.removed || 0)}`;
   }
+  if (connection === 'SquareCoil Prices') {
+    const exceptions = result.unpriced.concat(result.unmatched);
+    const jobList = exceptions.slice(0, 15).join(', ');
+    const remainder = exceptions.length > 15 ? ` and ${exceptions.length - 15} more` : '';
+    return `Updated ${result.updated} rows; ${result.unpriced.length} without a price; ${result.unmatched.length} without a unique export match${jobList ? ` (${jobList}${remainder})` : ''}`;
+  }
   const reportFound = result.report_found === false ? 'No' : 'Yes';
   return `Updated ${Number(result.updated || 0)}; matched ${Number(result.matched_crew_dates || 0)}; report found ${reportFound}`;
 }
@@ -109,8 +116,13 @@ function recordInstallKpiSyncStatus_(connection, result) {
   const rowIndex = KPI_SYNC_STATUS_CONNECTIONS.indexOf(String(connection));
   if (rowIndex === -1) return;
   const status = result && result.success !== false ? 'OK' : 'ERROR';
-  ensureInstallKpiSyncStatusSheet_()
-    .getRange(rowIndex + 2, 2, 1, 3)
+  const sheet = ensureInstallKpiSyncStatusSheet_();
+  const row = rowIndex + 2;
+  if (connection === 'SquareCoil Prices') {
+    sheet.getRange(row, 1).setValue(connection);
+    sheet.getRange(row, 3).setNumberFormat('m/d/yyyy h:mm:ss AM/PM');
+  }
+  sheet.getRange(row, 2, 1, 3)
     .setValues([[status, new Date(), installKpiSyncStatusDetails_(connection, result)]]);
 }
 
@@ -134,16 +146,17 @@ function getKpiReportSheet_() {
   return sheet;
 }
 
-function kpiReportColumnMap_(sheet, requiredHeaders) {
+function kpiReportColumnMap_(sheet, requiredHeaders, optionalHeaders = []) {
   const headers = sheet
     .getRange(KPI_HEADER_ROW, 1, 1, sheet.getLastColumn())
     .getValues()[0]
     .map(value => String(value || '').trim().toLowerCase());
-  return (requiredHeaders || []).reduce((columns, header) => {
+  return (requiredHeaders || []).concat(optionalHeaders).reduce((columns, header) => {
     const normalized = String(header || '').trim().toLowerCase();
     const matches = headers
       .map((value, index) => (value === normalized ? index + 1 : 0))
       .filter(Boolean);
+    if (!matches.length && optionalHeaders.includes(header)) return columns;
     if (matches.length !== 1) {
       throw new Error(`Expected exactly one KPI column named "${header}"; found ${matches.length}`);
     }
@@ -209,7 +222,7 @@ function ensureKpiFilter_(sheet) {
   return true;
 }
 
-function buildKpiTableResizeRequest_(tableId, sheetId, lastRow) {
+function buildKpiTableResizeRequest_(tableId, sheetId, lastRow, columnCount = KPI_COLUMN_COUNT) {
   return {
     updateTable: {
       table: {
@@ -219,7 +232,7 @@ function buildKpiTableResizeRequest_(tableId, sheetId, lastRow) {
           startRowIndex: KPI_HEADER_ROW - 1,
           endRowIndex: Math.max(KPI_HEADER_ROW, lastRow),
           startColumnIndex: 0,
-          endColumnIndex: KPI_COLUMN_COUNT,
+          endColumnIndex: columnCount,
         },
       },
       fields: 'range',
@@ -227,14 +240,14 @@ function buildKpiTableResizeRequest_(tableId, sheetId, lastRow) {
   };
 }
 
-function buildKpiFilterResizeRequest_(sheetId, lastRow, currentFilter) {
+function buildKpiFilterResizeRequest_(sheetId, lastRow, currentFilter, columnCount = KPI_COLUMN_COUNT) {
   const filter = {
     range: {
       sheetId,
       startRowIndex: KPI_HEADER_ROW - 1,
       endRowIndex: Math.max(KPI_HEADER_ROW, lastRow),
       startColumnIndex: 0,
-      endColumnIndex: KPI_COLUMN_COUNT,
+      endColumnIndex: columnCount,
     },
   };
   if (currentFilter && currentFilter.sortSpecs) filter.sortSpecs = currentFilter.sortSpecs;
@@ -268,18 +281,19 @@ function resizeKpiNativeTable_(sheet) {
   const table = (sheetMetadata && sheetMetadata.tables || [])
     .find(candidate => candidate && candidate.name === KPI_TABLE_NAME);
   const lastRow = Math.max(KPI_HEADER_ROW, sheet.getLastRow());
+  const columnCount = sheet.getLastColumn();
   const range = table && table.range || sheetMetadata && sheetMetadata.basicFilter && sheetMetadata.basicFilter.range || {};
   if (range.startRowIndex === KPI_HEADER_ROW - 1
     && range.endRowIndex === lastRow
     && range.startColumnIndex === 0
-    && range.endColumnIndex === KPI_COLUMN_COUNT) {
+    && range.endColumnIndex === columnCount) {
     return false;
   }
 
   const batchUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(KPI_SHEET_ID)}:batchUpdate`;
   const request = table && table.tableId
-    ? buildKpiTableResizeRequest_(table.tableId, sheetId, lastRow)
-    : buildKpiFilterResizeRequest_(sheetId, lastRow, sheetMetadata && sheetMetadata.basicFilter);
+    ? buildKpiTableResizeRequest_(table.tableId, sheetId, lastRow, columnCount)
+    : buildKpiFilterResizeRequest_(sheetId, lastRow, sheetMetadata && sheetMetadata.basicFilter, columnCount);
   if (!table && !(sheetMetadata && sheetMetadata.basicFilter)) return false;
   kpiSheetsApiRequest_(batchUrl, {
     method: 'post',
@@ -477,18 +491,19 @@ function writeKpiTruckAssignments_(updates) {
   });
   if (!desiredTruckByKey.size) return { success: true, rows_updated: 0 };
 
-  const sheet = getKpiSheet_();
+  const sheet = getKpiReportSheet_();
   const lastRow = sheet.getLastRow();
   if (lastRow < KPI_FIRST_DATA_ROW) return { success: true, rows_updated: 0 };
+  const columns = kpiReportColumnMap_(sheet, ['Truck', 'Calendar KPI Key']);
   const rowCount = lastRow - KPI_FIRST_DATA_ROW + 1;
-  const rows = sheet.getRange(KPI_FIRST_DATA_ROW, 1, rowCount, KPI_COLUMN_COUNT).getValues();
+  const rows = sheet.getRange(KPI_FIRST_DATA_ROW, 1, rowCount, sheet.getLastColumn()).getValues();
   let rowsUpdated = 0;
   rows.forEach((row, index) => {
-    const key = String((row || [])[KPI_KEY_COLUMN - 1] || '').trim();
+    const key = String(row[columns['Calendar KPI Key'] - 1] || '').trim();
     if (!desiredTruckByKey.has(key)) return;
     const desiredTruck = desiredTruckByKey.get(key);
-    if (String((row || [])[5] || '') === desiredTruck) return;
-    sheet.getRange(KPI_FIRST_DATA_ROW + index, 6, 1, 1).setValue(desiredTruck);
+    if (String(row[columns.Truck - 1] || '') === desiredTruck) return;
+    sheet.getRange(KPI_FIRST_DATA_ROW + index, columns.Truck, 1, 1).setValue(desiredTruck);
     rowsUpdated += 1;
   });
   return { success: true, rows_updated: rowsUpdated };
@@ -757,7 +772,7 @@ function kpiCalendarSyncColumns_(sheet) {
     'Fleetio AM',
     'Fleetio PM',
     'Calendar KPI Key',
-  ]);
+  ], ['Total Job Cost']);
 }
 
 function kpiCalendarCanonicalColumnByHeader_() {
@@ -817,7 +832,7 @@ function setKpiCalendarAppendFormulas_(sheet, startRow, rowCount, columns) {
     .setNumberFormat('0.00');
 }
 
-function syncInstallCalendarJobsToKpi_(jobs, options) {
+function syncInstallCalendarJobsToKpi_(jobs, options, jobHoursByNumber = new Map()) {
   const sheet = getKpiReportSheet_();
   const columns = kpiCalendarSyncColumns_(sheet);
   const liveColumnCount = sheet.getLastColumn();
@@ -828,7 +843,7 @@ function syncInstallCalendarJobsToKpi_(jobs, options) {
   const plan = planKpiSync_(
     jobs,
     kpiCalendarCanonicalRows_(liveRows, columns),
-    new Map(),
+    jobHoursByNumber,
     options,
   );
   const scheduleHeaders = ['Day', 'Date', 'Crew member', 'Job number', 'Job name', 'Truck'];
@@ -843,10 +858,17 @@ function syncInstallCalendarJobsToKpi_(jobs, options) {
   plan.rowsToUpdate.forEach(update => {
     const rowNumber = KPI_FIRST_DATA_ROW + update.index;
     const values = kpiWritableRow_(update.values);
+    if (columns['Total Job Cost']
+        && String(liveRows[update.index][columns['Job number'] - 1]).trim() !== String(values[3]).trim()) {
+      sheet.getRange(rowNumber, columns['Total Job Cost']).clearContent();
+    }
     columnGroups.forEach(group => {
       sheet.getRange(rowNumber, group[0].column, 1, group.length)
         .setValues([group.map(entry => values[entry.index])]);
     });
+  });
+  plan.rowsToJobHoursUpdate.forEach(update => {
+    sheet.getRange(KPI_FIRST_DATA_ROW + update.index, columns['Total Estimated Job Hours']).setValue(update.value);
   });
   plan.rowsToKeyUpdate.forEach(update => {
     sheet.getRange(KPI_FIRST_DATA_ROW + update.index, columns['Calendar KPI Key']).setValue(update.key);
@@ -885,7 +907,7 @@ function syncInstallCalendarJobsToKpi_(jobs, options) {
     created: plan.rowsToAppend.length,
     removed: plan.rowIndexesToDelete.length,
     filled: plan.rowsToUpdate.length,
-    estimated_job_hours_filled: 0,
+    estimated_job_hours_filled: plan.rowsToJobHoursUpdate.length,
   };
 }
 
@@ -893,8 +915,6 @@ function syncInstallJobsToKpi_(jobs, options) {
   return withKpiWriteLease_(() => {
     const currentJobs = typeof jobs === 'function' ? jobs() : jobs;
     if (options && options.skipEstimates) return syncInstallCalendarJobsToKpi_(currentJobs, options);
-    const sheet = getKpiSheet_();
-    ensureKpiKeyColumn_(sheet);
     let jobHoursByNumber = new Map();
     try {
       jobHoursByNumber = squarecoilInstallHoursByJob_(
@@ -903,49 +923,7 @@ function syncInstallJobsToKpi_(jobs, options) {
     } catch (error) {
       if (typeof Logger !== 'undefined') Logger.log(`Squarecoil Cost to Date lookup failed: ${error.message}`);
     }
-    const lastRow = Math.max(sheet.getLastRow(), KPI_HEADER_ROW);
-    const existingRows = lastRow >= KPI_FIRST_DATA_ROW
-      ? sheet.getRange(KPI_FIRST_DATA_ROW, 1, lastRow - KPI_FIRST_DATA_ROW + 1, KPI_COLUMN_COUNT).getValues()
-      : [];
-    const plan = planKpiSync_(currentJobs, existingRows, jobHoursByNumber, options);
-    plan.rowsToUpdate.forEach(update => {
-      sheet.getRange(KPI_FIRST_DATA_ROW + update.index, 1, 1, 6)
-        .setValues([kpiWritableRow_(update.values)]);
-    });
-    plan.rowsToJobHoursUpdate.forEach(update => {
-      sheet.getRange(KPI_FIRST_DATA_ROW + update.index, KPI_TOTAL_JOB_HOURS_COLUMN).setValue(update.value);
-    });
-    plan.rowsToKeyUpdate.forEach(update => {
-      const rowNumber = KPI_FIRST_DATA_ROW + update.index;
-      sheet.getRange(rowNumber, KPI_KEY_COLUMN).setValue(update.key);
-      if (update.clearLegacy) sheet.getRange(rowNumber, KPI_LEGACY_KEY_COLUMN).setValue('');
-    });
-    plan.rowIndexesToDelete
-      .slice()
-      .sort((left, right) => right - left)
-      .forEach(index => sheet.deleteRow(KPI_FIRST_DATA_ROW + index));
-    if (plan.rowsToAppend.length) {
-      const appendRow = Math.max(sheet.getLastRow(), KPI_HEADER_ROW) + 1;
-      sheet.getRange(appendRow, 1, plan.rowsToAppend.length, KPI_COLUMN_COUNT)
-        .setValues(plan.rowsToAppend.map(kpiWritableRow_));
-      sheet.getRange(appendRow, KPI_FLEETIO_AM_COLUMN, plan.rowsToAppend.length, 2)
-        .insertCheckboxes()
-        .setValue(false);
-      sheet.getRange(appendRow, KPI_ACTUAL_PROJECT_HOURS_COLUMN, plan.rowsToAppend.length, 1)
-        .setFormulaR1C1(kpiActualProjectHoursFormulaR1C1_());
-    }
-    const formulaRowCount = Math.max(0, sheet.getLastRow() - KPI_FIRST_DATA_ROW + 1);
-    setKpiCrewSizeFormulas_(sheet, KPI_FIRST_DATA_ROW, formulaRowCount);
-    setKpiDayAllocationFormulas_(sheet, KPI_FIRST_DATA_ROW, formulaRowCount);
-    setKpiEstimatedProjectHourFormulas_(sheet, KPI_FIRST_DATA_ROW, formulaRowCount);
-    resizeKpiNativeTable_(sheet);
-    return {
-      success: true,
-      created: plan.rowsToAppend.length,
-      removed: plan.rowIndexesToDelete.length,
-      filled: plan.rowsToUpdate.length,
-      estimated_job_hours_filled: plan.rowsToJobHoursUpdate.length,
-    };
+    return syncInstallCalendarJobsToKpi_(currentJobs, options, jobHoursByNumber);
   });
 }
 

@@ -91,15 +91,22 @@ test('multi-day install events expand to one unchecked row per date and crew mem
 });
 
 test('saving a Job Map truck assignment updates the matching KPI truck cell immediately', () => {
-  const row = Array(32).fill('');
+  const headers = Array(33).fill('');
+  headers[5] = 'Truck';
+  headers[32] = 'Calendar KPI Key';
+  const row = Array(33).fill('');
   row[1] = new Date(2026, 10, 10, 12);
   row[2] = 'Johnny';
   row[5] = '';
-  row[31] = 'event-1|2026-11-10|Johnny';
+  row[32] = 'event-1|2026-11-10|Johnny';
   const sheet = {
     getLastRow: () => 2,
+    getLastColumn: () => headers.length,
     getRange(rowNumber, column, rowCount, columnCount) {
-      if (rowNumber === 2 && column === 1 && rowCount === 1 && columnCount === 32) {
+      if (rowNumber === 1 && column === 1 && rowCount === 1 && columnCount === headers.length) {
+        return { getValues: () => [[...headers]] };
+      }
+      if (rowNumber === 2 && column === 1 && rowCount === 1 && columnCount === headers.length) {
         return { getValues: () => [[...row]] };
       }
       if (rowNumber === 2 && column === 6 && rowCount === 1 && columnCount === 1) {
@@ -113,7 +120,6 @@ test('saving a Job Map truck assignment updates the matching KPI truck cell imme
       openById: () => ({ getSheetByName: () => sheet }),
     },
   });
-  context.getKpiSheet_ = () => sheet;
   const event = {
     getId: () => 'event-1',
     getTitle: () => '(Johnny) 123456 Monument Sign',

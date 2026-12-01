@@ -80,6 +80,8 @@ function refreshInstallKpiCalendar_() {
   } catch (error) {
     recordInstallKpiStatusSafely_('Install Calendar', { success: false, error: error.message });
     throw error;
+  } finally {
+    if (typeof refreshInstallKpiPricesSafely_ === 'function') refreshInstallKpiPricesSafely_();
   }
 }
 
