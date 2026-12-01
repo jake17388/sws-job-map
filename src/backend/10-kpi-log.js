@@ -27,6 +27,7 @@ const KPI_SYNC_STATUS_CONNECTIONS = Object.freeze([
   'UKG Hours',
   'Fleetio',
   'SquareCoil Prices',
+  'SquareCoil Install Charges',
 ]);
 const KPI_HOUR_HEADERS = [
   'Total Estimated Job Hours',
@@ -108,6 +109,9 @@ function installKpiSyncStatusDetails_(connection, result) {
     const remainder = exceptions.length > 15 ? ` and ${exceptions.length - 15} more` : '';
     return `Updated ${result.updated} rows; ${result.unpriced.length} without a price; ${result.unmatched.length} without a unique export match${jobList ? ` (${jobList}${remainder})` : ''}`;
   }
+  if (connection === 'SquareCoil Install Charges') {
+    return `${result.priced} jobs priced; ${result.review} flagged for review; ${result.changedRows} rows updated`;
+  }
   const reportFound = result.report_found === false ? 'No' : 'Yes';
   return `Updated ${Number(result.updated || 0)}; matched ${Number(result.matched_crew_dates || 0)}; report found ${reportFound}`;
 }
@@ -118,7 +122,7 @@ function recordInstallKpiSyncStatus_(connection, result) {
   const status = result && result.success !== false ? 'OK' : 'ERROR';
   const sheet = ensureInstallKpiSyncStatusSheet_();
   const row = rowIndex + 2;
-  if (connection === 'SquareCoil Prices') {
+  if (connection === 'SquareCoil Prices' || connection === 'SquareCoil Install Charges') {
     sheet.getRange(row, 1).setValue(connection);
     sheet.getRange(row, 3).setNumberFormat('m/d/yyyy h:mm:ss AM/PM');
   }
@@ -772,7 +776,7 @@ function kpiCalendarSyncColumns_(sheet) {
     'Fleetio AM',
     'Fleetio PM',
     'Calendar KPI Key',
-  ], ['Total Job Cost']);
+  ], ['Total Job Cost', 'Install Cost']);
 }
 
 function kpiCalendarCanonicalColumnByHeader_() {
@@ -858,9 +862,9 @@ function syncInstallCalendarJobsToKpi_(jobs, options, jobHoursByNumber = new Map
   plan.rowsToUpdate.forEach(update => {
     const rowNumber = KPI_FIRST_DATA_ROW + update.index;
     const values = kpiWritableRow_(update.values);
-    if (columns['Total Job Cost']
-        && String(liveRows[update.index][columns['Job number'] - 1]).trim() !== String(values[3]).trim()) {
-      sheet.getRange(rowNumber, columns['Total Job Cost']).clearContent();
+    if (String(liveRows[update.index][columns['Job number'] - 1]).trim() !== String(values[3]).trim()) {
+      if (columns['Total Job Cost']) sheet.getRange(rowNumber, columns['Total Job Cost']).clearContent();
+      if (columns['Install Cost']) sheet.getRange(rowNumber, columns['Install Cost']).clearContent().setBackground(null);
     }
     columnGroups.forEach(group => {
       sheet.getRange(rowNumber, group[0].column, 1, group.length)

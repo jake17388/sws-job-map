@@ -82,6 +82,7 @@ function refreshInstallKpiCalendar_() {
     throw error;
   } finally {
     if (typeof refreshInstallKpiPricesSafely_ === 'function') refreshInstallKpiPricesSafely_();
+    if (typeof refreshInstallKpiChargesSafely_ === 'function') refreshInstallKpiChargesSafely_();
   }
 }
 
