@@ -1,4 +1,4 @@
-const KPI_INSTALL_CHARGE_REFRESH_DATE_KEY = 'INSTALL_KPI_INSTALL_CHARGE_REFRESH_DATE';
+const KPI_INSTALL_CHARGE_REFRESH_DATE_KEY = 'INSTALL_KPI_INSTALL_CHARGE_REFRESH_DATE_V2';
 const KPI_INSTALL_CHARGE_RETRY_KEY = 'INSTALL_KPI_INSTALL_CHARGE_RETRY';
 const KPI_INSTALL_CHARGE_REVIEW_COLOR = '#f4cccc';
 const KPI_INSTALL_CHARGE_REVIEW_STYLE = { rgbColor: { red: 244 / 255, green: 204 / 255, blue: 204 / 255 } };
@@ -32,8 +32,13 @@ function squarecoilInstallLineAmount_(line, proposalTotal) {
   }
 
   const combinedSupply = /\b(?:manufactur(?:e|ed|ing)|fabricat(?:e|ed|ion|ing)|produc(?:e|ed|tion)|furnish(?:ed|ing)?|supply|provide|print(?:ed|ing)?)\b/;
-  const includesOtherScope = /\b(?:permit procurement|permit fees|engineering|site survey|technical survey)\b/;
+  const includesOtherScope = /\b(?:permit procurement|permit fees|permitting|(?:pull|obtain|secure) (?:the |a )?permit|engineering|site survey|technical survey)\b/;
   if (combinedSupply.test(work) || includesOtherScope.test(work) || line.allowance) return null;
+  // Some legacy proposals label a complete equipment sale “Install:” and describe only the equipment.
+  const equipmentOnlyDescription = /^install(?:ation)?\s*:\s*(?:[-–—]\s*)?(?:one|two|three|\(?\d+\)?)\b/.test(work)
+    || /\b(?:colors? to be|cabinet (?:color|finish)|part number|model number)\b/.test(work);
+  const explicitInstallScope = /\b(?:install(?:ation)? only|receive and inspect|customer[- ]supplied|owner[- ]supplied|ship[- ]in|mount (?:to|onto)|hook (?:up|into)|anchor (?:to|into))\b/.test(work);
+  if (amount > 0 && amount === proposalTotal && equipmentOnlyDescription && !explicitInstallScope) return null;
   const startsWithFieldWork = /^(?:(?:re[- ]?)?install(?:ation|ing)?\b|(?:receive|inspect|remov(?:e|al)|return trip|trip|travel|field labor)\b)/.test(work);
   const scopeWithoutNoCharge = work.replace(/\s*[-–—:()]?\s*(?:no (?:additional )?charge|complimentary)[.)]*$/, '');
   const distinctInstallCharge = /\b(?:install(?:ation)? (?:labor|only|charge|fee|of)|labor (?:for|to) install|(?:sign(?:age)?|banner|vinyl|panel|graphics|letters) installation\.?$)/.test(scopeWithoutNoCharge);

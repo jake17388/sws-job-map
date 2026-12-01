@@ -43,6 +43,9 @@ test('ambiguous, bundled and unpriced work stays blank, while explicit customer 
   assert.equal(amount([approved([line('Receive, Inspect & Install', 0), line('Sign panels', 130000)])]), null);
   assert.equal(amount([approved([line('Provide and install new letters', 333000)])]), null);
   assert.equal(amount([approved([line('One set of letters, install with tape', 333000)])]), null);
+  assert.equal(amount([approved([line('Install: One (1)- Watchfire Fixed Digit Scoreboard Colors to be: Cabinet Red', 1370000)])]), null);
+  assert.equal(amount([approved([line('Install: One (1) owner-supplied scoreboard', 137000)])]), 1370);
+  assert.equal(amount([approved([line('Installation: Two sets of letters', 259800), line('Two sets of building letters', 625000)])]), 2598);
   assert.equal(amount([approved([line('Sign installation – no charge', 0)])]), 0);
   assert.equal(amount([approved([line('Fabricate and install', 250000, { installationCents: 35000, fabricationCents: 65000, productCents: 25000, unitPriceCents: 125000, qty: 2 })])]), 700);
   assert.equal(amount([approved([line('Install signs', 50000)], { discountAmountCents: 1000, discountedSubtotalCents: 49000 })]), null);
