@@ -42,14 +42,12 @@ function lookupSquarecoilWorkbookEstimate_(jobNum) {
     const path = projectId && squarecoilWorkbookDocument_(projectId, jobNum, cookie);
     if (path) {
       detail = 'download';
-      const request = squarecoilEstimateGetRequest_(path, cookie);
-      request.headers.Accept = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/octet-stream';
-      const file = UrlFetchApp.fetch(request.url, request);
-      const code = file.getResponseCode();
-      if (code !== 200) {
-        detail = code >= 300 && code < 400 ? 'download_redirect' : 'download';
-        throw new Error('Workbook download failed');
+      const file = squarecoilWorkbookDownload_(path, cookie);
+      if (!file) {
+        detail = 'download_redirect';
+        throw new Error('Workbook download redirect unavailable');
       }
+      if (file.getResponseCode() !== 200) throw new Error('Workbook download failed');
       const hours = squarecoilWorkbookHours_(file.getBlob());
       result = hours === null ? squarecoilWorkbookResult_('review') : squarecoilWorkbookResult_('ready', hours);
     } else {
@@ -66,6 +64,38 @@ function lookupSquarecoilWorkbookEstimate_(jobNum) {
     }
   } catch (error) { /* a cache write failure does not discard the response */ }
   return result;
+}
+
+function squarecoilWorkbookDownload_(path, cookie) {
+  const accept = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/octet-stream';
+  let url = SQUARECOIL_ESTIMATE_BASE_URL + path;
+  for (let redirects = 0; redirects <= 2; redirects++) {
+    const headers = { Accept: accept };
+    if (url.startsWith(SQUARECOIL_ESTIMATE_BASE_URL + '/')) headers.Cookie = cookie;
+    const response = UrlFetchApp.fetch(url, {
+      method: 'get', headers, followRedirects: false, muteHttpExceptions: true,
+    });
+    if (![301, 302, 303, 307, 308].includes(response.getResponseCode())) return response;
+    url = squarecoilWorkbookRedirectUrl_(squarecoilEstimateResponseHeader_(response, 'Location'));
+    if (!url) return null;
+  }
+  return null;
+}
+
+function squarecoilWorkbookRedirectUrl_(location) {
+  // Normalize a first-party relative URL without admitting protocol-relative or credential-bearing URLs.
+  if (typeof location !== 'string' || /[\s\\]/.test(location)) return null;
+  const url = /^\/(?!\/)/.test(location) ? SQUARECOIL_ESTIMATE_BASE_URL + location : location;
+  const match = url.match(/^https:\/\/([a-z0-9.-]+)(\/[^#]+)$/i);
+  if (!match) return null;
+  const host = match[1].toLowerCase();
+  if (host === 'app.squarecoil.com') return /^\/(?:login|api\/auth)(?:[/?]|$)/i.test(match[2]) ? null : url;
+
+  // A SquareCoil project-file endpoint can hand back a signed object storage URL.
+  // Never forward the SquareCoil member session to these storage origins.
+  const storageHost = /(?:^|\.)(?:squarecoil\.com|squarecoil\.net|blob\.vercel-storage\.com|blob\.core\.windows\.net|r2\.cloudflarestorage\.com|r2\.dev|storage\.googleapis\.com|supabase\.co|supabase\.in)$/;
+  const s3Host = /(?:^|\.)s3(?:[.-][a-z0-9-]+)*\.amazonaws\.com$/;
+  return storageHost.test(host) || s3Host.test(host) ? url : null;
 }
 
 function squarecoilWorkbookProjectId_(jobNum, cookie) {

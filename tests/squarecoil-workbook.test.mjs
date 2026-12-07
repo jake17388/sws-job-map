@@ -144,3 +144,35 @@ test('an explicit zero can be extracted while a nonnumeric quantity cannot', () 
   assert.equal(context.squarecoilWorkbookHours_(bookBlob(workbook(['INSTALLATION'], crew(0)))), 0);
   assert.equal(context.squarecoilWorkbookHours_(bookBlob(workbook(['INSTALLATION'], crew('6')))), null);
 });
+
+test('the server follows workbook storage redirects without forwarding SquareCoil credentials', () => {
+  const { context } = setup();
+  const requests = [];
+  const path = filePath(original, originalFile);
+  const destination = 'https://example.s3.us-west-2.amazonaws.com/workbook.xlsx?X-Amz-Signature=fixture';
+  context.UrlFetchApp.fetch = (url, request) => {
+    requests.push({ url, cookie: request.headers.Cookie });
+    return url === base + path
+      ? { getResponseCode: () => 302, getAllHeaders: () => ({ Location: destination }) }
+      : { getResponseCode: () => 200, getBlob: () => bookBlob(originalRows) };
+  };
+  assert.equal(context.lookupSquarecoilWorkbookEstimate_('260534').estimated_install_hours, 46);
+  assert.deepEqual(requests, [
+    { url: base + path, cookie: 'example-session' },
+    { url: destination, cookie: undefined },
+  ]);
+});
+
+test('the server declines untrusted download redirects before making another request', () => {
+  const { context } = setup();
+  const calls = [];
+  for (const location of ['//external.example/workbook.xlsx', 'https://app.squarecoil.com@external.example/file',
+    'https://external.example/file', 'https://app.squarecoil.com/login?next=download']) {
+    context.UrlFetchApp.fetch = url => {
+      calls.push(url);
+      return { getResponseCode: () => 307, getAllHeaders: () => ({ Location: location }) };
+    };
+    assert.equal(context.lookupSquarecoilWorkbookEstimate_('260534').install_estimate_detail, 'download_redirect');
+  }
+  assert.deepEqual(calls, Array(4).fill(base + filePath(original, originalFile)));
+});
