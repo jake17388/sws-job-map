@@ -35,10 +35,14 @@ function attachUnscheduledEstimatedHours_(jobs) {
     }
   }
   return jobs.map(job => {
-    const hours = estimates.get(String(job.job_num ?? '').trim()) ?? null;
+    const jobNum = String(job.job_num ?? '').trim();
+    const workbook = readSquarecoilWorkbookEstimate_(jobNum);
+    if (workbook) return { ...job, ...workbook };
+    const hours = estimates.get(jobNum) ?? null;
     return {
       ...job,
       estimated_install_hours: hours,
+      install_estimate_source: hours === null ? null : 'cost_to_date',
       recommended_install_days: typeof recommendedInstallDays_ === 'function'
         ? recommendedInstallDays_(hours)
         : null,

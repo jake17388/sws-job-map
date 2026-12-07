@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from 'node:fs';
 const configSource = readFileSync(new URL('../src/backend/01-config.js', import.meta.url), 'utf8');
 const calendarSource = readFileSync(new URL('../src/backend/04-calendar-jobs.js', import.meta.url), 'utf8');
 const unscheduledSource = readFileSync(new URL('../src/backend/05-unscheduled-jobs.js', import.meta.url), 'utf8');
+const workbookSource = readFileSync(new URL('../src/backend/16-squarecoil-workbooks.js', import.meta.url), 'utf8');
 const routingSource = readFileSync(new URL('../src/backend/03-routing.js', import.meta.url), 'utf8');
 const frontendHtml = readFileSync(new URL('../src/frontend/index.html', import.meta.url), 'utf8');
 const frontendSource = readFileSync(new URL('../src/frontend/app.js', import.meta.url), 'utf8');
@@ -25,7 +26,7 @@ const rosterFixture = [
 function assignmentContext(extra = {}) {
   const context = vm.createContext({ console, ...extra });
   vm.runInContext(
-    `const VEHICLE_ROSTER = ${JSON.stringify(rosterFixture)};\n${configSource}\n${calendarSource}\n${unscheduledSource}`,
+    `const VEHICLE_ROSTER = ${JSON.stringify(rosterFixture)};\n${configSource}\n${calendarSource}\n${unscheduledSource}\n${workbookSource}`,
     context,
   );
   return context;

@@ -70,6 +70,11 @@ function doPost(e) {
     data.added_by = actor.name; // trust the token, not the client-supplied name
     return json(addUnsched(data));
   }
+  if (data.action === 'lookupUnscheduledInstallEstimate') {
+    if (!isAdmin_(actor)) return json({ error: 'forbidden' });
+    const jobNum = normalizeJobNumber_(data.job_num);
+    return json(jobNum ? lookupSquarecoilWorkbookEstimate_(jobNum) : squarecoilWorkbookResult_('review'));
+  }
   if (data.action === 'removeUnsched') {
     if (!isAdmin_(actor)) return json({ error: 'forbidden' });
     return json(removeUnsched(data.id));

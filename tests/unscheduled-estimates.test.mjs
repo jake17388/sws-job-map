@@ -7,7 +7,7 @@ const backendSource = readFileSync(new URL('../src/backend/05-unscheduled-jobs.j
 const squarecoilSource = readFileSync(new URL('../src/backend/11-squarecoil-estimates.js', import.meta.url), 'utf8');
 const frontendSource = readFileSync(new URL('../src/frontend/app.js', import.meta.url), 'utf8');
 
-function backendContext({ rows, estimateTotals, estimateError } = {}) {
+function backendContext({ rows, estimateTotals, estimateError, workbooks = new Map() } = {}) {
   const calls = [];
   const context = vm.createContext({
     console,
@@ -16,6 +16,7 @@ function backendContext({ rows, estimateTotals, estimateError } = {}) {
     UNSCHEDULED_SHEET_GID: 0,
     normalizeCrew: values => values,
     normalizeStoredTruckAssignments_: () => ({}),
+    readSquarecoilWorkbookEstimate_: jobNum => workbooks.get(jobNum),
     recommendedInstallDays_: hours => hours > 10 ? 2 : hours > 0 ? 1 : null,
     squarecoilInstallHoursByJob_: (jobNums, forceRefresh, cacheOnly) => {
       calls.push({ jobNums: [...jobNums], forceRefresh, cacheOnly });
@@ -59,6 +60,22 @@ test('unscheduled jobs receive cached SquareCoil install totals in one batch', (
   assert.equal(result.jobs[1].estimated_install_hours, 0);
   assert.equal('estimated_drive_hours' in result.jobs[1], false);
   assert.equal(result.jobs[1].recommended_install_days, null);
+});
+
+test('a cached workbook allowance takes priority over a zero in Cost to Date', () => {
+  const workbook = {
+    install_estimate_status: 'ready',
+    install_estimate_source: 'workbook',
+    estimated_install_hours: 46,
+    recommended_install_days: null,
+  };
+  const { context } = backendContext({
+    rows: [['Job #'], [260534, 'Example School']],
+    estimateTotals: new Map([['260534', 0]]),
+    workbooks: new Map([['260534', workbook]]),
+  });
+  const [job] = context.getUnsched().jobs;
+  for (const [key, value] of Object.entries(workbook)) assert.equal(job[key], value);
 });
 
 test('SquareCoil failures leave unscheduled jobs available with an unknown estimate', () => {
@@ -160,4 +177,117 @@ test('resolved SquareCoil estimates are written to the durable last-known store'
   const record = JSON.parse(stored.get('SQUARECOIL_COST_TO_DATE_INSTALL_V1_260242'));
   assert.equal(record.hours, 37.5);
   assert.match(record.updatedAt, /^\d{4}-\d{2}-\d{2}T/);
+});
+
+function frontendContext() {
+  const fields = {
+    'u-num': { value: '260534', focus() {} },
+    'u-title': { value: 'Example School' },
+    'u-addr': { value: 'Example address' },
+  };
+  const calls = [];
+  const alerts = [];
+  const popupDisplays = [];
+  const mobileDisplays = [];
+  const cacheWrites = [];
+  let confirmSave;
+  let finishLookup;
+  let rejectLookup;
+  const saveReply = new Promise(resolve => { confirmSave = resolve; });
+  const lookupReply = new Promise((resolve, reject) => { finishLookup = resolve; rejectLookup = reject; });
+  const context = vm.createContext({
+    document: { getElementById: id => fields[id] },
+    currentUser: 'Test admin',
+    UNSCHED_CACHE_KEY: 'cache',
+    unscheduledJobs: [{ id: 'existing', job_num: '261347' }],
+    isAdmin: () => true,
+    getSelectedUnscheduledCrew: () => [],
+    getUnscheduledTruckAssignments: () => ({}),
+    setUnscheduledCrew() {},
+    setUnscheduledTruckAssignments() {},
+    closeAddModal() {},
+    renderList() {},
+    geoCacheGet: () => ({ lat: 1, lng: 2 }),
+    buildUnschedMarker(job) {
+      job._iw = { setContent: html => popupDisplays.push(html) };
+      context.openUnscheduledCardJob = job;
+    },
+    openJobCard: html => mobileDisplays.push(html),
+    openUnscheduledCardJob: null,
+    unschedCardHTML: job => context.estimatedInstallHoursHTML(job),
+    writeCache: (_key, data) => cacheWrites.push(JSON.parse(JSON.stringify(data))),
+    alert: message => alerts.push(message),
+    scriptPost(data) {
+      calls.push(JSON.parse(JSON.stringify(data)));
+      return data.action === 'addUnsched' ? saveReply : lookupReply;
+    },
+  });
+  vm.runInContext(frontendSource.slice(
+    frontendSource.indexOf('function estimatedInstallHoursHTML('),
+    frontendSource.indexOf('function unschedCardHTML('),
+  ) + frontendSource.slice(
+    frontendSource.indexOf('function addUnscheduled('),
+    frontendSource.indexOf('function removeUnsched('),
+  ), context);
+  return { context, calls, alerts, popupDisplays, mobileDisplays, cacheWrites, confirmSave, finishLookup, rejectLookup };
+}
+
+test('saving a job automatically queries only that job and updates the open card and cache', async () => {
+  const app = frontendContext();
+  const completed = app.context.addUnscheduled();
+  assert.deepEqual(app.calls.map(call => call.action), ['addUnsched']);
+  app.confirmSave({ success: true, id: 123 });
+  await new Promise(setImmediate);
+  assert.deepEqual(app.calls[1], { action: 'lookupUnscheduledInstallEstimate', job_num: '260534' });
+  assert.match(app.popupDisplays.at(-1), /Checking SquareCoil/);
+  app.finishLookup({
+    estimated_install_hours: 46, install_estimate_source: 'workbook', install_estimate_status: 'ready',
+  });
+  await completed;
+  assert.match(app.popupDisplays.at(-1), /46 estimated install hours · crew basis unverified/);
+  assert.match(app.mobileDisplays.at(-1), /SquareCoil estimating workbook/);
+  assert.doesNotMatch(app.popupDisplays.at(-1), /Recommended/);
+  assert.equal(app.cacheWrites.at(-1).jobs[1].estimated_install_hours, 46);
+  assert.equal(app.context.unscheduledJobs[0].estimated_install_hours, undefined);
+});
+
+test('a failed estimate lookup leaves the saved job and shows an unavailable status', async () => {
+  const app = frontendContext();
+  const completed = app.context.addUnscheduled();
+  app.confirmSave({ success: true, id: 123 });
+  app.rejectLookup(new Error('Network unavailable'));
+  await completed;
+  assert.equal(app.context.unscheduledJobs[1].id, '123');
+  assert.match(app.popupDisplays.at(-1), /SquareCoil estimate unavailable/);
+  assert.deepEqual(app.alerts, []);
+});
+
+test('an unsuccessful save never starts the workbook lookup', async () => {
+  const app = frontendContext();
+  const completed = app.context.addUnscheduled();
+  app.confirmSave({ success: false, error: 'Sheet write unavailable' });
+  await completed;
+  assert.equal(app.calls.length, 1);
+  assert.equal(app.context.unscheduledJobs.length, 1);
+  assert.match(app.alerts[0], /Failed to save/);
+});
+
+test('the workbook route accepts exactly one normalized job number and requires an admin', () => {
+  const calls = [];
+  const routingContext = vm.createContext({
+    resolveActor_: token => token,
+    isAdmin_: actor => actor === 'admin',
+    json: value => value,
+    UNAUTHORIZED: { error: 'unauthorized' },
+    lookupSquarecoilWorkbookEstimate_: job => calls.push(job),
+    squarecoilWorkbookResult_: status => status,
+  });
+  vm.runInContext(backendSource + readFileSync(new URL('../src/backend/03-routing.js', import.meta.url), 'utf8'), routingContext);
+  const post = (token, job_num) => routingContext.doPost({
+    postData: { contents: JSON.stringify({ action: 'lookupUnscheduledInstallEstimate', token, job_num }) },
+  });
+  assert.equal(post('viewer', '260534').error, 'forbidden');
+  assert.equal(post('admin', '260534 261347'), 'review');
+  post('admin', ' 261347 ');
+  assert.deepEqual(calls, ['261347']);
 });
