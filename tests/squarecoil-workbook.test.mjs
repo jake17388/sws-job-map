@@ -12,10 +12,11 @@ const changeFile = '44444444-4444-4444-8444-444444444444';
 const filePath = (project, file) => '/api/projects/' + project + '/documents/' + file;
 const originalName = 'E01.260534 Example School 1GPA Building Signage 4.8.2026.xlsx';
 const changeName = 'E01. 261347 Example School 1 GPA Raceway Change Order 8.17.2026.xlsx';
-const anchor = (project, file, name) => '<li><a aria-label="Download ' + name + '" href="' + filePath(project, file) + '">' + name + '</a></li>';
+const estimateDocument = (id, name, typeName = 'E01') => ({
+  id, name, typeName, kind: 'project_file', category: 'documents', folder: 'Estimate',
+});
 const project = (job, title, content, order = true) =>
   '<h1>' + job + ' ' + title + '</h1>' + (order ? '<span>Shop order</span>' : '') + content;
-const files = links => '<h2>Files &amp; Photos</h2><section><h3>Estimate<span>2</span></h3><ul>' + links + '</ul></section>';
 const crew = qty => ['CREW - X2', 'FEES', 'D37', qty];
 const workbook = (...rows) => [['Product or Service', 'TAB', 'CELL', 'QTY', 'UNIT PRICE'], ...rows];
 const originalRows = workbook(
@@ -54,13 +55,16 @@ function setup({ duplicates = false, missing = false, unapproved = false, failDo
   const responses = {
     '/api/projects?q=260534&working=1&limit=25': { projects: [{ id: original, displayId: '260534' }] },
     '/api/projects?q=261347&working=1&limit=25': { projects: [{ id: change, displayId: '261347' }] },
-    ['/projects/' + original + '?tab=files']: project('260534', 'Example School', files(missing ? '' :
-      anchor(original, changeFile, changeName) + anchor(original, originalFile, originalName) +
-      (duplicates ? anchor(original, change, originalName.replace('4.8', '5.8')) : '')), !unapproved),
-    ['/projects/' + change + '?tab=files']: project('261347', 'Example School - Raceway CHANGE ORDER',
-      files(childCopy ? anchor(change, changeFile, changeName) : '')),
+    ['/projects/' + original]: project('260534', 'Example School', '', !unapproved),
     ['/projects/' + change]: project('261347', 'Example School - Raceway CHANGE ORDER',
       '<p>CHANGE ORDER for Original Job #260534</p>'),
+    ['/api/projects/' + original + '/documents']: { documents: missing ? [] : [
+      estimateDocument(changeFile, changeName, 'Change Order'),
+      estimateDocument(originalFile, originalName),
+      ...(duplicates ? [estimateDocument(change, originalName.replace('4.8', '5.8'))] : []),
+    ] },
+    ['/api/projects/' + change + '/documents']: { documents: childCopy
+      ? [estimateDocument(changeFile, changeName, 'Change Order')] : [] },
     [filePath(original, originalFile)]: bookBlob(originalRows),
     [filePath(original, changeFile)]: bookBlob(changeRows),
     [filePath(change, changeFile)]: bookBlob(changeRows),

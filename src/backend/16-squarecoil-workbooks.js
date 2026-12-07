@@ -64,8 +64,8 @@ function squarecoilWorkbookProjectId_(jobNum, cookie) {
   return squarecoilProjectIdFromSearch_(data, jobNum);
 }
 
-function squarecoilWorkbookProjectPage_(projectId, jobNum, cookie, files) {
-  const response = squarecoilEstimateGet_('/projects/' + projectId + (files ? '?tab=files' : ''), cookie);
+function squarecoilWorkbookProjectPage_(projectId, jobNum, cookie) {
+  const response = squarecoilEstimateGet_('/projects/' + projectId, cookie);
   if (response.getResponseCode() !== 200) throw new Error('Project page unavailable');
   const html = response.getContentText().replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
   const title = (html.match(/<h1\b[^>]*>[\s\S]*?<\/h1>/gi) || [])
@@ -76,45 +76,40 @@ function squarecoilWorkbookProjectPage_(projectId, jobNum, cookie, files) {
 }
 
 function squarecoilWorkbookDocument_(projectId, jobNum, cookie) {
-  const page = squarecoilWorkbookProjectPage_(projectId, jobNum, cookie, true);
+  const page = squarecoilWorkbookProjectPage_(projectId, jobNum, cookie);
   const changeOrder = /\bchange[\s-]+order\b/i.test(page.title);
   if (!page.order) return null;
-  let matches = squarecoilWorkbookCandidates_(page.html, projectId, jobNum, changeOrder);
+  let matches = squarecoilWorkbookCandidates_(projectId, jobNum, changeOrder, cookie);
   if (!matches.length && changeOrder) {
-    const overview = squarecoilWorkbookProjectPage_(projectId, jobNum, cookie, false);
-    const parentNumbers = [...new Set([...squarecoilWorkbookHtmlText_(overview.html)
+    const parentNumbers = [...new Set([...squarecoilWorkbookHtmlText_(page.html)
       .matchAll(/\boriginal\s+job\s*#\s*(\d{5,6})(?!\d)/gi)].map(match => match[1]))];
     if (parentNumbers.length !== 1 || parentNumbers[0] === jobNum) return null;
     const parentId = squarecoilWorkbookProjectId_(parentNumbers[0], cookie);
-    if (!parentId) return null;
-    const parent = squarecoilWorkbookProjectPage_(parentId, parentNumbers[0], cookie, true);
-    if (!parent.order) return null;
-    matches = squarecoilWorkbookCandidates_(parent.html, parentId, jobNum, true);
+    if (!parentId || !squarecoilWorkbookProjectPage_(parentId, parentNumbers[0], cookie).order) return null;
+    matches = squarecoilWorkbookCandidates_(parentId, jobNum, true, cookie);
   }
   return matches.length === 1 && /\.xlsx$/i.test(matches[0].name) ? matches[0].path : null;
 }
 
-function squarecoilWorkbookCandidates_(html, projectId, jobNum, changeOrder) {
-  if (!(html.match(/<h2\b[^>]*>[\s\S]*?<\/h2>/gi) || [])
-      .some(heading => squarecoilWorkbookHtmlText_(heading) === 'Files & Photos')) {
-    throw new Error('Files and Photos unavailable');
-  }
-  const documentPath = new RegExp('^/api/projects/' + projectId + '/documents/' + SQUARECOIL_DOCUMENT_ID + '$', 'i');
+function squarecoilWorkbookCandidates_(projectId, jobNum, changeOrder, cookie) {
+  const root = '/api/projects/' + projectId + '/documents';
+  const data = squarecoilEstimateJson_(squarecoilEstimateGet_(root, cookie));
+  if (!Array.isArray(data?.documents)) throw new Error('Files and Photos unavailable');
+
+  const documentId = new RegExp('^' + SQUARECOIL_DOCUMENT_ID + '$', 'i');
   const exactNumber = new RegExp('^E\\d+[.\\s_-]+' + jobNum + '(?![\\d-])(?:\\s|_)', 'i');
   const matches = new Map();
-  for (const [, section] of html.matchAll(/<section\b[^>]*>([\s\S]*?)<\/section>/gi)) {
-    const heading = section.match(/<h3\b[^>]*>([\s\S]*?)<\/h3>/i);
-    if (!heading || !/^(?:approved\s+)?estimates?(?:\s*\d+)?$/i.test(squarecoilWorkbookHtmlText_(heading[1]))) continue;
-    for (const [, attributes, label] of section.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
-      const path = squarecoilWorkbookAttribute_(attributes, 'href');
-      if (!documentPath.test(path)) continue;
-      const name = squarecoilWorkbookHtmlText_(squarecoilWorkbookAttribute_(attributes, 'aria-label') || label)
-        .replace(/^download\s+/i, '');
-      if (!exactNumber.test(name) || !/\b1\s*GPA\b/i.test(name) ||
-          !/\.(?:xlsx|xlsm|xls|xlsb)$/i.test(name) || /\b(?:draft|superseded|void|rejected|unapproved)\b/i.test(name)) continue;
-      if (/\bchange[\s-]+order\b/i.test(name) !== changeOrder) continue;
-      matches.set(path, { path, name });
-    }
+  for (const file of data.documents) {
+    const name = String(file?.name || '').trim();
+    const folder = String(file?.folder || '').trim();
+    const type = String(file?.typeName || '').trim();
+    if (file?.kind !== 'project_file' || file.category !== 'documents' ||
+        !/^(?:approved\s+)?estimates?$/i.test(folder) || !documentId.test(file.id)) continue;
+    if (!exactNumber.test(name) || !/\b1\s*GPA\b/i.test(name) ||
+        !/\.(?:xlsx|xlsm|xls|xlsb)$/i.test(name) || /\b(?:draft|superseded|void|rejected|unapproved)\b/i.test(name)) continue;
+    if (/\bchange[\s-]+order\b/i.test(name) !== changeOrder) continue;
+    if (type && /\bchange[\s-]+order\b/i.test(type) !== changeOrder) continue;
+    matches.set(file.id, { path: root + '/' + file.id, name });
   }
   return [...matches.values()];
 }
