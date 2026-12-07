@@ -3,7 +3,7 @@
 const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwbVJqFkNCzb9QS2HU950x0164bPS3DNDjehotGbjTV_WDc8lC6G7PXXfvfVizVVvml/exec';
 // Bump this on every deploy — shown in the app footer and used to detect
 // when the installed iOS home-screen app is running stale cached code.
-const APP_VERSION = '2026.12.07.2';
+const APP_VERSION = '2026.12.07.3';
  
 const COLORS = { install:'#3aad6e', service:'#4169E1', excavation:'#FFBF00', unscheduled:'#DC143C' };
 const SCHED_PIN = '#1e4589'; // matches the SWS brand navy used in the header
@@ -1095,7 +1095,14 @@ function estimatedInstallHoursHTML(job) {
     review: 'Estimate needs review',
     unavailable: 'SquareCoil estimate unavailable',
   }[job.install_estimate_status];
-  if (estimateStatus) return `<span class="estimated-hours unavailable" role="status">${estimateStatus}</span>`;
+  const estimateDetail = job.install_estimate_status === 'unavailable' ? {
+    connection: 'Check the SquareCoil connection in Settings.',
+    project: 'SquareCoil project search failed.',
+    attachments: 'SquareCoil Files & Photos could not be read.',
+    download: 'The workbook download failed.',
+    download_redirect: 'SquareCoil redirected the workbook download.',
+  }[job.install_estimate_detail] : null;
+  if (estimateStatus) return `<span class="estimated-hours unavailable" role="status">${estimateStatus}${estimateDetail ? '. ' + estimateDetail : ''}</span>`;
   const rawJobHours = job.estimated_install_hours;
   const rawDays = job.recommended_install_days;
   const jobHours = rawJobHours === null || rawJobHours === '' ? NaN : Number(rawJobHours);
@@ -1524,6 +1531,7 @@ function checkUnscheduledEstimate(id) {
       saved.install_estimate_status = ['ready', 'review', 'unavailable'].includes(result?.install_estimate_status)
         ? result.install_estimate_status : 'unavailable';
       saved.install_estimate_source = result?.install_estimate_source ?? null;
+      saved.install_estimate_detail = result?.install_estimate_detail ?? null;
       saved.estimated_install_hours = result?.estimated_install_hours ?? null;
       saved.recommended_install_days = null;
       updateUnscheduledEstimateCard(saved);

@@ -64,7 +64,7 @@ function setup({ duplicates = false, missing = false, unapproved = false, failDo
       ...(duplicates ? [estimateDocument(change, originalName.replace('4.8', '5.8'))] : []),
     ] },
     ['/api/projects/' + change + '/documents']: { documents: childCopy
-      ? [estimateDocument(changeFile, changeName, 'Change Order')] : [] },
+      ? [estimateDocument(changeFile, changeName)] : [] },
     [filePath(original, originalFile)]: bookBlob(originalRows),
     [filePath(original, changeFile)]: bookBlob(changeRows),
     [filePath(change, changeFile)]: bookBlob(changeRows),
@@ -79,6 +79,11 @@ function setup({ duplicates = false, missing = false, unapproved = false, failDo
       getBlob: () => item,
     };
   };
+  context.UrlFetchApp = { fetch: (url, request) => {
+    assert.ok(request.headers.Accept.startsWith('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'));
+    assert.equal(request.followRedirects, false);
+    return context.squarecoilEstimateGet_(url.slice(base.length), request.headers.Cookie);
+  } };
   return { context, calls, properties };
 }
 
@@ -118,6 +123,7 @@ test('a download failure returns an unavailable status and no workbook data', ()
   const { context } = setup({ failDownload: true });
   const result = context.lookupSquarecoilWorkbookEstimate_('260534');
   assert.equal(result.install_estimate_status, 'unavailable');
+  assert.equal(result.install_estimate_detail, 'download');
   assert.equal(result.estimated_install_hours, null);
 });
 

@@ -3,9 +3,10 @@ const SQUARECOIL_WORKBOOK_PREFIX = 'SQUARECOIL_WORKBOOK_INSTALL_V1_';
 const SQUARECOIL_WORKBOOK_MAX_BYTES = 5 * 1024 * 1024;
 const SQUARECOIL_DOCUMENT_ID = '[a-f\\d]{8}(?:-[a-f\\d]{4}){3}-[a-f\\d]{12}';
 
-function squarecoilWorkbookResult_(status, hours = null) {
+function squarecoilWorkbookResult_(status, hours = null, detail = null) {
   return {
     install_estimate_status: status,
+    install_estimate_detail: detail,
     install_estimate_source: status === 'ready' ? 'workbook' : null,
     estimated_install_hours: hours,
     recommended_install_days: null,
@@ -30,22 +31,32 @@ function readSquarecoilWorkbookEstimate_(jobNum) {
 function lookupSquarecoilWorkbookEstimate_(jobNum) {
   if (!/^\d{5,6}$/.test(jobNum)) return squarecoilWorkbookResult_('review');
   let result;
+  let detail = 'connection';
   try {
     const credentials = squarecoilEstimateCredentials_();
-    if (!credentials.email || !credentials.password) return squarecoilWorkbookResult_('unavailable');
+    if (!credentials.email || !credentials.password) return squarecoilWorkbookResult_('unavailable', null, detail);
     const cookie = squarecoilEstimateLogin_(credentials.email, credentials.password);
+    detail = 'project';
     const projectId = squarecoilWorkbookProjectId_(jobNum, cookie);
+    detail = 'attachments';
     const path = projectId && squarecoilWorkbookDocument_(projectId, jobNum, cookie);
     if (path) {
-      const file = squarecoilEstimateGet_(path, cookie);
-      if (file.getResponseCode() !== 200) throw new Error('Workbook download failed');
+      detail = 'download';
+      const request = squarecoilEstimateGetRequest_(path, cookie);
+      request.headers.Accept = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/octet-stream';
+      const file = UrlFetchApp.fetch(request.url, request);
+      const code = file.getResponseCode();
+      if (code !== 200) {
+        detail = code >= 300 && code < 400 ? 'download_redirect' : 'download';
+        throw new Error('Workbook download failed');
+      }
       const hours = squarecoilWorkbookHours_(file.getBlob());
       result = hours === null ? squarecoilWorkbookResult_('review') : squarecoilWorkbookResult_('ready', hours);
     } else {
       result = squarecoilWorkbookResult_('review');
     }
   } catch (error) {
-    result = squarecoilWorkbookResult_('unavailable');
+    result = squarecoilWorkbookResult_('unavailable', null, detail);
   }
   try {
     // Preserve a known workbook result in storage through a transient upstream failure.
@@ -108,7 +119,7 @@ function squarecoilWorkbookCandidates_(projectId, jobNum, changeOrder, cookie) {
     if (!exactNumber.test(name) || !/\b1\s*GPA\b/i.test(name) ||
         !/\.(?:xlsx|xlsm|xls|xlsb)$/i.test(name) || /\b(?:draft|superseded|void|rejected|unapproved)\b/i.test(name)) continue;
     if (/\bchange[\s-]+order\b/i.test(name) !== changeOrder) continue;
-    if (type && /\bchange[\s-]+order\b/i.test(type) !== changeOrder) continue;
+    if (!changeOrder && /\bchange[\s-]+order\b/i.test(type)) continue;
     matches.set(file.id, { path: root + '/' + file.id, name });
   }
   return [...matches.values()];
