@@ -5,18 +5,20 @@ import { readFileSync } from 'node:fs';
 
 const backendSource = readFileSync(new URL('../src/backend/05-unscheduled-jobs.js', import.meta.url), 'utf8');
 const squarecoilSource = readFileSync(new URL('../src/backend/11-squarecoil-estimates.js', import.meta.url), 'utf8');
+const workbookSource = readFileSync(new URL('../src/backend/16-squarecoil-workbooks.js', import.meta.url), 'utf8');
+const estimateSource = readFileSync(new URL('../src/backend/17-map-install-estimates.js', import.meta.url), 'utf8');
 const frontendSource = readFileSync(new URL('../src/frontend/app.js', import.meta.url), 'utf8');
 
 function backendContext({ rows, estimateTotals, estimateError, workbooks = new Map() } = {}) {
   const calls = [];
   const context = vm.createContext({
     console,
+    SQUARECOIL_ESTIMATE_CACHE_SECONDS: 21600,
     CREW_NAMES: [],
     SHEET_ID: 'jobs-sheet',
     UNSCHEDULED_SHEET_GID: 0,
     normalizeCrew: values => values,
     normalizeStoredTruckAssignments_: () => ({}),
-    readSquarecoilWorkbookEstimate_: jobNum => workbooks.get(jobNum),
     recommendedInstallDays_: hours => hours > 10 ? 2 : hours > 0 ? 1 : null,
     squarecoilInstallHoursByJob_: (jobNums, forceRefresh, cacheOnly) => {
       calls.push({ jobNums: [...jobNums], forceRefresh, cacheOnly });
@@ -32,7 +34,8 @@ function backendContext({ rows, estimateTotals, estimateError, workbooks = new M
       }),
     },
   });
-  vm.runInContext(backendSource, context);
+  vm.runInContext([backendSource, workbookSource, estimateSource].join('\n'), context);
+  context.readSquarecoilWorkbookEstimate_ = jobNum => workbooks.get(jobNum);
   return { context, calls };
 }
 
@@ -198,6 +201,8 @@ function frontendContext() {
   const context = vm.createContext({
     document: { getElementById: id => fields[id] },
     currentUser: 'Test admin',
+    JOBS_CACHE_KEY: 'scheduled-cache',
+    scheduledJobs: [],
     UNSCHED_CACHE_KEY: 'cache',
     unscheduledJobs: [{ id: 'existing', job_num: '261347' }],
     isAdmin: () => true,
@@ -210,11 +215,12 @@ function frontendContext() {
     geoCacheGet: () => ({ lat: 1, lng: 2 }),
     buildUnschedMarker(job) {
       job._iw = { setContent: html => popupDisplays.push(html) };
-      context.openUnscheduledCardJob = job;
+      context.openEstimateCardJob = job;
     },
     openJobCard: html => mobileDisplays.push(html),
-    openUnscheduledCardJob: null,
+    openEstimateCardJob: null,
     unschedCardHTML: job => context.estimatedInstallHoursHTML(job),
+    readCache: key => key === 'cache' ? cacheWrites.at(-1) : null,
     writeCache: (_key, data) => cacheWrites.push(JSON.parse(JSON.stringify(data))),
     alert: message => alerts.push(message),
     scriptPost(data) {
@@ -258,7 +264,7 @@ test('a failed estimate lookup leaves the saved job and shows an unavailable sta
   app.rejectLookup(new Error('Network unavailable'));
   await completed;
   assert.equal(app.context.unscheduledJobs[1].id, '123');
-  assert.match(app.popupDisplays.at(-1), /SquareCoil estimate unavailable/);
+  assert.match(app.popupDisplays.at(-1), /Estimate unavailable/);
   assert.deepEqual(app.alerts, []);
 });
 
@@ -279,15 +285,15 @@ test('the workbook route accepts exactly one normalized job number and requires 
     isAdmin_: actor => actor === 'admin',
     json: value => value,
     UNAUTHORIZED: { error: 'unauthorized' },
-    lookupSquarecoilWorkbookEstimate_: job => calls.push(job),
-    squarecoilWorkbookResult_: status => status,
+    resolveMapInstallEstimates_: jobs => calls.push(...jobs),
+    mapInstallEstimateResult_: () => ({ install_estimate_status: 'unavailable' }),
   });
   vm.runInContext(backendSource + readFileSync(new URL('../src/backend/03-routing.js', import.meta.url), 'utf8'), routingContext);
   const post = (token, job_num) => routingContext.doPost({
     postData: { contents: JSON.stringify({ action: 'lookupUnscheduledInstallEstimate', token, job_num }) },
   });
   assert.equal(post('viewer', '260534').error, 'forbidden');
-  assert.equal(post('admin', '260534 261347'), 'review');
+  assert.equal(post('admin', '260534 261347').install_estimate_status, 'unavailable');
   post('admin', ' 261347 ');
   assert.deepEqual(calls, ['261347']);
 });

@@ -234,7 +234,7 @@ function squarecoilEstimateResponseSummary_(responses) {
   return Object.entries(counts).map(([status, count]) => `${count} × ${status}`).join(', ');
 }
 
-function squarecoilInstallHoursByJob_(jobNums, forceRefresh, cacheOnly) {
+function squarecoilInstallHoursByJob_(jobNums, forceRefresh, cacheOnly, sessionCookie) {
   const unique = Array.from(new Set((jobNums || [])
     .map(value => String(value || '').trim())
     .filter(value => /^\d{5,6}$/.test(value))));
@@ -258,9 +258,12 @@ function squarecoilInstallHoursByJob_(jobNums, forceRefresh, cacheOnly) {
   });
   if (!missing.length) return totals;
 
-  const credentials = squarecoilEstimateCredentials_();
-  if (!credentials.email || !credentials.password) return totals;
-  const cookie = squarecoilEstimateLogin_(credentials.email, credentials.password);
+  let cookie = sessionCookie;
+  if (!cookie) {
+    const credentials = squarecoilEstimateCredentials_();
+    if (!credentials.email || !credentials.password) return totals;
+    cookie = squarecoilEstimateLogin_(credentials.email, credentials.password);
+  }
   const searches = squarecoilEstimateGetBatch_(
     missing.map(jobNum => `/api/projects?q=${jobNum}&working=1&limit=25`), cookie);
   const projects = [];

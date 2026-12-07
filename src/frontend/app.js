@@ -3,7 +3,7 @@
 const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwbVJqFkNCzb9QS2HU950x0164bPS3DNDjehotGbjTV_WDc8lC6G7PXXfvfVizVVvml/exec';
 // Bump this on every deploy — shown in the app footer and used to detect
 // when the installed iOS home-screen app is running stale cached code.
-const APP_VERSION = '2026.12.07.4';
+const APP_VERSION = '2026.12.07.5';
  
 const COLORS = { install:'#3aad6e', service:'#4169E1', excavation:'#FFBF00', unscheduled:'#DC143C' };
 const SCHED_PIN = '#1e4589'; // matches the SWS brand navy used in the header
@@ -46,6 +46,8 @@ const CREW_BADGE_TEXT_COLORS = { Gio:'#555' };
 // ── State ─────────────────────────────────────────────────────────────────────
 let map, infoWindowOpen = null;
 let scheduledJobs = [], unscheduledJobs = [];
+const mapEstimateScopes = { scheduled: null, unscheduled: null };
+let mapEstimateRequest = null;
 const activeTypes = new Set(['install','service','excavation','unscheduled']);
 let currentUser = null;
 let pinEntry = '';
@@ -165,14 +167,14 @@ function closeAddModal() {
   if (editingId !== null) cancelEdit();
 }
 
-let openUnscheduledCardJob = null;
-function openJobCard(html, unscheduledJob = null) {
-  openUnscheduledCardJob = unscheduledJob;
+let openEstimateCardJob = null;
+function openJobCard(html, estimateJob = null) {
+  openEstimateCardJob = estimateJob;
   document.getElementById('job-card-body').innerHTML = html;
   document.getElementById('job-card').classList.add('open');
 }
 function closeJobCard() {
-  openUnscheduledCardJob = null;
+  openEstimateCardJob = null;
   document.getElementById('job-card').classList.remove('open');
 }
 
@@ -462,6 +464,7 @@ function signOut() {
   scheduledJobs.forEach(j => { if (j._marker) j._marker.remove(); });
   unscheduledJobs.forEach(j => { if (j._marker) j._marker.remove(); });
   scheduledJobs = []; unscheduledJobs = [];
+  mapEstimateScopes.scheduled = mapEstimateScopes.unscheduled = null;
 }
 document.addEventListener('keydown', e => {
   if (currentUser) return;
@@ -969,7 +972,8 @@ function loadJobs() {
   const fetchFrom = fmt(new Date());
   const fetchTo = (() => { const d = new Date(); d.setDate(d.getDate() + 60); return fmt(d); })();
   return scriptGet(`getJobs&from=${fetchFrom}&to=${fetchTo}`)
-    .then(data => {
+    .then(({ estimate_scope, ...data }) => {
+      mapEstimateScopes.scheduled = estimate_scope;
       writeCache(JOBS_CACHE_KEY, data);
       applyJobsData(data, false);
       return true;
@@ -1090,34 +1094,24 @@ function scheduledCardHTML(job) {
   </div>`;
 }
 function estimatedInstallHoursHTML(job) {
-  const estimateStatus = {
-    pending: 'Checking SquareCoil for an estimate…',
-    review: 'Estimate needs review',
-    unavailable: 'SquareCoil estimate unavailable',
-  }[job.install_estimate_status];
-  const estimateDetail = job.install_estimate_status === 'unavailable' ? {
-    connection: 'Check the SquareCoil connection in Settings.',
-    project: 'SquareCoil project search failed.',
-    attachments: 'SquareCoil Files & Photos could not be read.',
-    download: 'The workbook download failed.',
-    download_redirect: 'SquareCoil redirected the workbook download.',
-  }[job.install_estimate_detail] : null;
-  if (estimateStatus) return `<span class="estimated-hours unavailable" role="status">${estimateStatus}${estimateDetail ? '. ' + estimateDetail : ''}</span>`;
-  const rawJobHours = job.estimated_install_hours;
-  const rawDays = job.recommended_install_days;
-  const jobHours = rawJobHours === null || rawJobHours === '' ? NaN : Number(rawJobHours);
-  const days = rawDays === null || rawDays === '' ? NaN : Number(rawDays);
-  const jobKnown = Number.isFinite(jobHours);
+  const checking = job.install_estimate_status === 'pending' ||
+    (job.install_estimate_pending && job.estimated_install_hours == null);
+  if (checking) return '<span class="estimated-hours unavailable" role="status">Checking SquareCoil for an estimate…</span>';
+  const jobHours = job.estimated_install_hours;
+  const days = job.recommended_install_days;
+  if (!Number.isFinite(jobHours) || jobHours < 0) {
+    return '<span class="estimated-hours unavailable" role="status">Estimate unavailable</span>';
+  }
   const daysKnown = Number.isInteger(days) && days > 0;
   const formatHours = value => String(Math.round(value * 100) / 100);
-  if (jobKnown && job.install_estimate_source === 'workbook') {
+  if (job.install_estimate_source === 'workbook') {
     return `<span class="estimated-hours" role="status">${formatHours(jobHours)} estimated install hours · crew basis unverified</span>
       <span class="estimated-hours">Source: SquareCoil estimating workbook</span>`;
   }
-  const source = jobKnown && job.install_estimate_source === 'cost_to_date' ? ' · SquareCoil Cost to Date' : '';
-  const jobStateClass = !jobKnown ? ' unavailable' : jobHours === 0 ? ' zero' : '';
+  const source = job.install_estimate_source === 'cost_to_date' ? ' · SquareCoil Cost to Date' : '';
+  const jobStateClass = jobHours === 0 ? ' zero' : '';
   const daysStateClass = daysKnown ? ' recommended' : ' recommended unavailable';
-  return `<span class="estimated-hours${jobStateClass}">Est. install hrs: ${jobKnown ? formatHours(jobHours) : '—'}${source}</span>
+  return `<span class="estimated-hours${jobStateClass}">Est. install hrs: ${formatHours(jobHours)}${source}</span>
     <span class="estimated-hours${daysStateClass}">Recommended: ${daysKnown ? `${days} ${days === 1 ? 'day' : 'days'}` : '—'}</span>`;
 }
 
@@ -1154,7 +1148,7 @@ function buildScheduledMarker(job) {
   marker.addListener('click', () => {
     if (isMobile()) {
       setMobileView('map');
-      openJobCard(scheduledCardHTML(job));
+      openJobCard(scheduledCardHTML(job), job);
     } else {
       if (infoWindowOpen) infoWindowOpen.close();
       iw.open(map, marker); infoWindowOpen = iw;
@@ -1395,6 +1389,7 @@ function renderList() {
     </div>`);
   });
   list.innerHTML = rows.length ? rows.join('') : '<div class="no-results">No jobs match current filters</div>';
+  loadVisibleMapEstimates();
 }
  
 function focusJob(idx) {
@@ -1403,7 +1398,7 @@ function focusJob(idx) {
   map.panTo({ lat: job._lat, lng: job._lng }); map.setZoom(14);
   if (isMobile()) {
     setMobileView('map');
-    openJobCard(scheduledCardHTML(job));
+    openJobCard(scheduledCardHTML(job), job);
   } else {
     if (infoWindowOpen) infoWindowOpen.close();
     job._iw.open(map, job._marker); infoWindowOpen = job._iw;
@@ -1414,7 +1409,8 @@ function focusJob(idx) {
 // ── Unscheduled ───────────────────────────────────────────────────────────────
 function loadUnscheduled() {
   return scriptGet('getUnsched')
-    .then(data => {
+    .then(({ estimate_scope, ...data }) => {
+      mapEstimateScopes.unscheduled = estimate_scope;
       writeCache(UNSCHED_CACHE_KEY, data);
       applyUnschedData(data);
       return true;
@@ -1507,6 +1503,7 @@ function addUnscheduled() {
     })
     .then(data => {
       job.id = String(data.id);
+      writeCache(UNSCHED_CACHE_KEY, { jobs: unscheduledJobs });
       return checkUnscheduledEstimate(job.id);
     }, err => {
       if (job._marker) job._marker.remove();
@@ -1519,30 +1516,92 @@ function addUnscheduled() {
 function checkUnscheduledEstimate(id) {
   const job = unscheduledJobs.find(item => String(item.id) === String(id));
   if (!job) return;
-  const jobNum = String(job.job_num);
+  const jobNum = mapEstimateJobNum(job);
   job.install_estimate_status = 'pending';
-  updateUnscheduledEstimateCard(job);
+  updateEstimateCard(job);
+  renderList();
 
   return scriptPost({ action: 'lookupUnscheduledInstallEstimate', job_num: jobNum })
     .catch(() => null)
     .then(result => {
-      const saved = unscheduledJobs.find(item => String(item.id) === String(id) && String(item.job_num) === jobNum);
-      if (!saved) return;
-      saved.install_estimate_status = ['ready', 'review', 'unavailable'].includes(result?.install_estimate_status)
-        ? result.install_estimate_status : 'unavailable';
-      saved.install_estimate_source = result?.install_estimate_source ?? null;
-      saved.install_estimate_detail = result?.install_estimate_detail ?? null;
-      saved.estimated_install_hours = result?.estimated_install_hours ?? null;
-      saved.recommended_install_days = null;
-      updateUnscheduledEstimateCard(saved);
+      if (unscheduledJobs.some(item => String(item.id) === String(id) && mapEstimateJobNum(item) === jobNum)) {
+        applyMapEstimateResults([jobNum], { [jobNum]: result });
+        renderList();
+      }
     });
 }
 
-function updateUnscheduledEstimateCard(job) {
-  if (job._iw) job._iw.setContent(unschedCardHTML(job));
-  if (openUnscheduledCardJob && String(openUnscheduledCardJob.id) === String(job.id)) openJobCard(unschedCardHTML(job), job);
-  writeCache(UNSCHED_CACHE_KEY, { jobs: unscheduledJobs });
-  renderList();
+function mapEstimateJobNum(job) {
+  return String(job.job_num ?? job.num ?? '').trim();
+}
+
+function loadVisibleMapEstimates() {
+  if (!auth || mapEstimateRequest) return;
+  const groups = [
+    { scope: mapEstimateScopes.scheduled, jobs: getVisibleScheduled() },
+    { scope: mapEstimateScopes.unscheduled, jobs: activeTypes.has('unscheduled') ? unscheduledJobs : [] },
+  ];
+  for (const { scope, jobs } of groups) {
+    if (!scope) continue;
+    const jobNums = [...new Set(jobs.filter(job => job.install_estimate_pending &&
+      job.install_estimate_status !== 'pending').map(mapEstimateJobNum))].slice(0, 6);
+    if (!jobNums.length) continue;
+    const session = auth;
+    mapEstimateRequest = scriptPost({ action: 'lookupMapInstallEstimates', estimate_scope: scope, job_nums: jobNums })
+      .catch(() => null)
+      .then(result => {
+        if (auth === session) applyMapEstimateResults(jobNums, result?.estimates || {});
+      })
+      .finally(() => {
+        mapEstimateRequest = null;
+        if (auth) renderList();
+      });
+    return mapEstimateRequest;
+  }
+}
+
+function applyMapEstimateResults(jobNums, results) {
+  const estimates = new Map(jobNums.map(jobNum => {
+    const result = results[jobNum];
+    return [jobNum, {
+      install_estimate_status: result?.install_estimate_status ?? 'unavailable',
+      install_estimate_source: result?.install_estimate_source ?? null,
+      install_estimate_pending: false,
+      estimated_install_hours: result?.estimated_install_hours ?? null,
+      recommended_install_days: result?.recommended_install_days ?? null,
+    }];
+  }));
+  [...scheduledJobs, ...unscheduledJobs].forEach(job => {
+    const estimate = estimates.get(mapEstimateJobNum(job));
+    if (!estimate) return;
+    const keepCached = !results[mapEstimateJobNum(job)] && job.install_estimate_source;
+    if (keepCached) {
+      job.install_estimate_pending = false;
+      job.install_estimate_status = 'ready';
+    } else {
+      Object.assign(job, estimate);
+    }
+    updateEstimateCard(job);
+  });
+  for (const key of [JOBS_CACHE_KEY, UNSCHED_CACHE_KEY]) {
+    const cached = readCache(key);
+    if (cached?.jobs?.length) {
+      cached.jobs.forEach(job => {
+        const estimate = estimates.get(mapEstimateJobNum(job));
+        if (estimate?.install_estimate_source || (estimate && !job.install_estimate_source)) Object.assign(job, estimate);
+      });
+      writeCache(key, cached);
+    }
+  }
+}
+
+function updateEstimateCard(job) {
+  const cardHTML = job.job_num != null ? unschedCardHTML : scheduledCardHTML;
+  if (job._iw) job._iw.setContent(cardHTML(job));
+  if (openEstimateCardJob && String(openEstimateCardJob.event_id ?? openEstimateCardJob.id) === String(job.event_id ?? job.id) &&
+      mapEstimateJobNum(openEstimateCardJob) === mapEstimateJobNum(job)) {
+    openJobCard(cardHTML(job), job);
+  }
 }
 
 function removeUnsched(id) {

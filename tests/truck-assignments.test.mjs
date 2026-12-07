@@ -7,6 +7,7 @@ const configSource = readFileSync(new URL('../src/backend/01-config.js', import.
 const calendarSource = readFileSync(new URL('../src/backend/04-calendar-jobs.js', import.meta.url), 'utf8');
 const unscheduledSource = readFileSync(new URL('../src/backend/05-unscheduled-jobs.js', import.meta.url), 'utf8');
 const workbookSource = readFileSync(new URL('../src/backend/16-squarecoil-workbooks.js', import.meta.url), 'utf8');
+const estimateSource = readFileSync(new URL('../src/backend/17-map-install-estimates.js', import.meta.url), 'utf8');
 const routingSource = readFileSync(new URL('../src/backend/03-routing.js', import.meta.url), 'utf8');
 const frontendHtml = readFileSync(new URL('../src/frontend/index.html', import.meta.url), 'utf8');
 const frontendSource = readFileSync(new URL('../src/frontend/app.js', import.meta.url), 'utf8');
@@ -24,9 +25,9 @@ const rosterFixture = [
 ];
 
 function assignmentContext(extra = {}) {
-  const context = vm.createContext({ console, ...extra });
+  const context = vm.createContext({ console, SQUARECOIL_ESTIMATE_CACHE_SECONDS: 21600, ...extra });
   vm.runInContext(
-    `const VEHICLE_ROSTER = ${JSON.stringify(rosterFixture)};\n${configSource}\n${calendarSource}\n${unscheduledSource}\n${workbookSource}`,
+    `const VEHICLE_ROSTER = ${JSON.stringify(rosterFixture)};\n${configSource}\n${calendarSource}\n${unscheduledSource}\n${workbookSource}\n${estimateSource}`,
     context,
   );
   return context;

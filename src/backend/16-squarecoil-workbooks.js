@@ -19,23 +19,26 @@ function readSquarecoilWorkbookEstimate_(jobNum) {
     const record = JSON.parse(raw || 'null');
     if (record?.install_estimate_status === 'ready' &&
         Number.isFinite(record.estimated_install_hours) && record.estimated_install_hours >= 0) {
-      return squarecoilWorkbookResult_('ready', record.estimated_install_hours);
+      return { ...squarecoilWorkbookResult_('ready', record.estimated_install_hours), checkedAt: record.checkedAt };
     }
     if (['review', 'unavailable'].includes(record?.install_estimate_status)) {
-      return squarecoilWorkbookResult_(record.install_estimate_status);
+      return { ...squarecoilWorkbookResult_(record.install_estimate_status), checkedAt: record.checkedAt };
     }
   } catch (error) { /* a missing or unreadable record leaves the existing estimate available */ }
   return null;
 }
 
-function lookupSquarecoilWorkbookEstimate_(jobNum) {
+function lookupSquarecoilWorkbookEstimate_(jobNum, sessionCookie) {
   if (!/^\d{5,6}$/.test(jobNum)) return squarecoilWorkbookResult_('review');
   let result;
   let detail = 'connection';
   try {
-    const credentials = squarecoilEstimateCredentials_();
-    if (!credentials.email || !credentials.password) return squarecoilWorkbookResult_('unavailable', null, detail);
-    const cookie = squarecoilEstimateLogin_(credentials.email, credentials.password);
+    let cookie = sessionCookie;
+    if (!cookie) {
+      const credentials = squarecoilEstimateCredentials_();
+      if (!credentials.email || !credentials.password) return squarecoilWorkbookResult_('unavailable', null, detail);
+      cookie = squarecoilEstimateLogin_(credentials.email, credentials.password);
+    }
     detail = 'project';
     const projectId = squarecoilWorkbookProjectId_(jobNum, cookie);
     detail = 'attachments';
@@ -60,7 +63,7 @@ function lookupSquarecoilWorkbookEstimate_(jobNum) {
     // Preserve a known workbook result in storage through a transient upstream failure.
     if (result.install_estimate_status !== 'unavailable' ||
         readSquarecoilWorkbookEstimate_(jobNum)?.install_estimate_status !== 'ready') {
-      PropertiesService.getScriptProperties().setProperty(SQUARECOIL_WORKBOOK_PREFIX + jobNum, JSON.stringify(result));
+      PropertiesService.getScriptProperties().setProperty(SQUARECOIL_WORKBOOK_PREFIX + jobNum, JSON.stringify({ ...result, checkedAt: Date.now() }));
     }
   } catch (error) { /* a cache write failure does not discard the response */ }
   return result;

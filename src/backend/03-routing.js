@@ -21,7 +21,10 @@ function doGet(e) {
 
   if (action === 'getJobs' || action === 'getUnsched') {
     if (!actor) return json(UNAUTHORIZED);
-    return json(action === 'getJobs' ? getJobs(e) : getUnsched());
+    const scheduled = action === 'getJobs';
+    const result = scheduled ? getJobs(e) : getUnsched();
+    const numberField = scheduled ? 'num' : 'job_num';
+    return json({ ...result, estimate_scope: mapInstallEstimateScope_(result.jobs.map(job => job[numberField])) });
   }
 
   if (action === 'geocode') {
@@ -70,10 +73,14 @@ function doPost(e) {
     data.added_by = actor.name; // trust the token, not the client-supplied name
     return json(addUnsched(data));
   }
+  if (data.action === 'lookupMapInstallEstimates') {
+    const jobNums = mapInstallEstimateScopedJobs_(data.estimate_scope, data.job_nums);
+    return json({ estimates: jobNums.length ? resolveMapInstallEstimates_(jobNums) : {} });
+  }
   if (data.action === 'lookupUnscheduledInstallEstimate') {
     if (!isAdmin_(actor)) return json({ error: 'forbidden' });
     const jobNum = normalizeJobNumber_(data.job_num);
-    return json(jobNum ? lookupSquarecoilWorkbookEstimate_(jobNum) : squarecoilWorkbookResult_('review'));
+    return json(jobNum ? resolveMapInstallEstimates_([jobNum])[jobNum] : mapInstallEstimateResult_(null, null));
   }
   if (data.action === 'removeUnsched') {
     if (!isAdmin_(actor)) return json({ error: 'forbidden' });

@@ -25,27 +25,7 @@ function getJobs(e) {
 }
 
 function attachScheduledEstimatedHours_(jobs) {
-  let estimates = new Map();
-  if (typeof squarecoilInstallHoursByJob_ === 'function') {
-    try {
-      const installJobNums = jobs
-        .filter(job => String(job.type || '').toLowerCase() === 'install')
-        .map(job => job.num);
-      estimates = squarecoilInstallHoursByJob_(installJobNums, false, true);
-    } catch (error) {
-      console.warn('Could not load SquareCoil estimates for scheduled jobs:', error.message);
-    }
-  }
-  return jobs.map(job => {
-    const hours = estimates.get(String(job.num ?? '').trim()) ?? null;
-    return {
-      ...job,
-      estimated_install_hours: hours,
-      recommended_install_days: typeof recommendedInstallDays_ === 'function'
-        ? recommendedInstallDays_(hours)
-        : null,
-    };
-  });
+  return attachMapInstallEstimates_(jobs, 'num');
 }
 
 function jobDateKeys_(job) {
