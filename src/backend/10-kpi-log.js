@@ -543,7 +543,7 @@ function buildKpiSeedRows_(jobs, jobHoursByNumber) {
   const seeds = [];
   (jobs || []).forEach(job => {
     if (String(job.type || '').toLowerCase() !== 'install' || !job.event_id) return;
-    const crew = normalizeUnscheduledCrew_(job.crew);
+    const crew = normalizeUnscheduledCrew_(job.crew).filter(name => name !== 'Jake');
     if (!crew.length) return;
     const workDates = inclusiveDateStrings_(job.start, job.end);
     workDates.forEach(workDate => {

@@ -56,6 +56,19 @@ test('calendar crew parsing recognizes known names even when a separator is miss
   );
 });
 
+test('Install Log skips Jake and keeps one row per other calendar crew member', () => {
+  const context = backendContext();
+  const seeds = context.buildKpiSeedRows_([
+    job({ end: '2026-11-02', crew: ['Johnny', 'Jake', 'Eli'] }),
+    job({ event_id: 'event-2', end: '2026-11-02', crew: ['Jake'] }),
+  ]);
+
+  assert.deepEqual(Array.from(seeds, seed => seed.key), [
+    'event-1|2026-11-02|Johnny',
+    'event-1|2026-11-02|Eli',
+  ]);
+});
+
 test('multi-day install events expand to one unchecked row per date and crew member', () => {
   const context = backendContext();
   const seeds = context.buildKpiSeedRows_(
