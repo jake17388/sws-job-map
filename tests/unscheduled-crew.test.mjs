@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
 
 const frontendHtml = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const frontendTemplate = readFileSync(new URL('../src/frontend/index.html', import.meta.url), 'utf8');
@@ -54,6 +55,45 @@ test('editing an unscheduled job reveals the editor before focusing its fields',
     frontendSource,
     /function editUnsched\(id\)[\s\S]*unsched-collapsible'\)\.classList\.add\('open'\)[\s\S]*unsched-toggle'\)\.classList\.add\('open'\)/,
   );
+});
+
+test('saving an unscheduled edit re-enables Add to Map', async () => {
+  const button = { disabled: false, textContent: 'Save Changes' };
+  const elements = {
+    'add-btn': button,
+    'u-num': { value: '123456' },
+    'u-title': { value: 'Updated job' },
+    'u-addr': { value: '100 Main St' },
+    'cancel-edit-btn': { style: {} },
+  };
+  const save = Promise.withResolvers();
+  const context = vm.createContext({
+    editingId: 'job-1',
+    document: {
+      getElementById: id => elements[id],
+      querySelector: () => ({ textContent: '' }),
+    },
+    getSelectedUnscheduledCrew: () => [],
+    getUnscheduledTruckAssignments: () => ({}),
+    setUnscheduledCrew() {},
+    setUnscheduledTruckAssignments() {},
+    scriptPost: () => save.promise,
+    closeAddModal() {},
+    loadUnscheduled() {},
+  });
+  const editFunctions = frontendSource.slice(
+    frontendSource.indexOf('function submitUnschedForm()'),
+    frontendSource.indexOf('// ── Pull-to-refresh'),
+  );
+  vm.runInContext(`${editFunctions}\nsubmitUnschedForm();`, context);
+  assert.equal(button.disabled, true);
+
+  save.resolve({ success: true });
+  await save.promise;
+
+  assert.equal(context.editingId, null);
+  assert.equal(button.textContent, '+ Add to map');
+  assert.equal(button.disabled, false);
 });
 
 test('the backend reads and stores crew in the seventh sheet column', () => {

@@ -3,7 +3,7 @@
 const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwbVJqFkNCzb9QS2HU950x0164bPS3DNDjehotGbjTV_WDc8lC6G7PXXfvfVizVVvml/exec';
 // Bump this on every deploy — shown in the app footer and used to detect
 // when the installed iOS home-screen app is running stale cached code.
-const APP_VERSION = '2026.12.07.5';
+const APP_VERSION = '2026.12.21.1';
  
 const COLORS = { install:'#3aad6e', service:'#4169E1', excavation:'#FFBF00', unscheduled:'#DC143C' };
 const SCHED_PIN = '#1e4589'; // matches the SWS brand navy used in the header
@@ -2049,7 +2049,13 @@ function saveUnschedEdit() {
     action: 'updateUnsched', id: editingId, job_num: num, title: title || num, address: addr, crew,
     truck_assignments: getUnscheduledTruckAssignments(),
   })
-    .then(result => { if (!result || result.error || result.success === false) throw new Error(result && result.error || 'Save failed'); cancelEdit(); closeAddModal(); loadUnscheduled(); })
+    .then(result => {
+      if (!result || result.error || result.success === false) throw new Error(result && result.error || 'Save failed');
+      btn.disabled = false;
+      cancelEdit();
+      closeAddModal();
+      loadUnscheduled();
+    })
     .catch(() => { btn.disabled = false; btn.textContent = 'Save Changes'; alert('Failed to save. Try again.'); });
 }
 
