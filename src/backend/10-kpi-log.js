@@ -101,7 +101,8 @@ function ensureInstallKpiSyncStatusSheet_() {
 function installKpiSyncStatusDetails_(connection, result) {
   if (!result || result.success === false) return String(result && result.error || 'Unknown error');
   if (connection === 'Install Calendar') {
-    return `Created ${Number(result.created || 0)}; updated ${Number(result.filled || 0)}; removed ${Number(result.removed || 0)}`;
+    const counts = `Created ${Number(result.created || 0)}; updated ${Number(result.filled || 0)}; removed ${Number(result.removed || 0)}`;
+    return result.table_warning ? `${counts}. Table resize failed: ${result.table_warning}` : counts;
   }
   if (connection === 'SquareCoil Prices') {
     const exceptions = result.unpriced.concat(result.unmatched);
@@ -119,7 +120,8 @@ function installKpiSyncStatusDetails_(connection, result) {
 function recordInstallKpiSyncStatus_(connection, result) {
   const rowIndex = KPI_SYNC_STATUS_CONNECTIONS.indexOf(String(connection));
   if (rowIndex === -1) return;
-  const status = result && result.success !== false ? 'OK' : 'ERROR';
+  let status = 'ERROR';
+  if (result && result.success !== false) status = result.table_warning ? 'WARNING' : 'OK';
   const sheet = ensureInstallKpiSyncStatusSheet_();
   const row = rowIndex + 2;
   if (connection === 'SquareCoil Prices' || connection === 'SquareCoil Install Charges') {
@@ -244,7 +246,27 @@ function buildKpiTableResizeRequest_(tableId, sheetId, lastRow, columnCount = KP
   };
 }
 
-function buildKpiFilterResizeRequest_(sheetId, lastRow, currentFilter, columnCount = KPI_COLUMN_COUNT) {
+function kpiFilterDateValue_(value) {
+  const match = /^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/.exec(value.userEnteredValue);
+  if (!match) return value;
+  const month = Number(match[1]);
+  const day = Number(match[2]);
+  const year = Number(match[3]) + (match[3].length === 2 ? 2000 : 0);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+    return value;
+  }
+  return { ...value, userEnteredValue: String(kpiSheetDateSerial_(date)) };
+}
+
+function kpiFilterDateCriteria_(criteria) {
+  const condition = criteria && criteria.condition;
+  if (!condition || !String(condition.type).startsWith('NUMBER_') || !condition.values) return criteria;
+  // The Sheets UI can save display dates in numeric conditions, but the API requires serial numbers.
+  return { ...criteria, condition: { ...condition, values: condition.values.map(kpiFilterDateValue_) } };
+}
+
+function buildKpiFilterResizeRequest_(sheetId, lastRow, currentFilter, columnCount = KPI_COLUMN_COUNT, dateColumn = 2) {
   const filter = {
     range: {
       sheetId,
@@ -255,8 +277,15 @@ function buildKpiFilterResizeRequest_(sheetId, lastRow, currentFilter, columnCou
     },
   };
   if (currentFilter && currentFilter.sortSpecs) filter.sortSpecs = currentFilter.sortSpecs;
-  if (currentFilter && currentFilter.filterSpecs) filter.filterSpecs = currentFilter.filterSpecs;
-  else if (currentFilter && currentFilter.criteria) filter.criteria = currentFilter.criteria;
+  const dateIndex = dateColumn - 1;
+  if (currentFilter && currentFilter.filterSpecs) {
+    filter.filterSpecs = currentFilter.filterSpecs.map(spec => spec.columnIndex === dateIndex
+      ? { ...spec, filterCriteria: kpiFilterDateCriteria_(spec.filterCriteria) }
+      : spec);
+  } else if (currentFilter && currentFilter.criteria) {
+    filter.criteria = { ...currentFilter.criteria };
+    if (filter.criteria[dateIndex]) filter.criteria[dateIndex] = kpiFilterDateCriteria_(filter.criteria[dateIndex]);
+  }
   return { setBasicFilter: { filter } };
 }
 
@@ -274,7 +303,7 @@ function kpiSheetsApiRequest_(url, options) {
   return text ? JSON.parse(text) : {};
 }
 
-function resizeKpiNativeTable_(sheet) {
+function resizeKpiNativeTable_(sheet, dateColumn) {
   if (typeof UrlFetchApp === 'undefined' || typeof ScriptApp === 'undefined') return false;
   const sheetId = sheet.getSheetId();
   const metadataUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(KPI_SHEET_ID)}`
@@ -297,7 +326,7 @@ function resizeKpiNativeTable_(sheet) {
   const batchUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(KPI_SHEET_ID)}:batchUpdate`;
   const request = table && table.tableId
     ? buildKpiTableResizeRequest_(table.tableId, sheetId, lastRow, columnCount)
-    : buildKpiFilterResizeRequest_(sheetId, lastRow, sheetMetadata && sheetMetadata.basicFilter, columnCount);
+    : buildKpiFilterResizeRequest_(sheetId, lastRow, sheetMetadata && sheetMetadata.basicFilter, columnCount, dateColumn);
   if (!table && !(sheetMetadata && sheetMetadata.basicFilter)) return false;
   kpiSheetsApiRequest_(batchUrl, {
     method: 'post',
@@ -543,7 +572,9 @@ function buildKpiSeedRows_(jobs, jobHoursByNumber) {
   const seeds = [];
   (jobs || []).forEach(job => {
     if (String(job.type || '').toLowerCase() !== 'install' || !job.event_id) return;
-    const crew = normalizeUnscheduledCrew_(job.crew).filter(name => name !== 'Jake');
+    const names = Array.isArray(job.crew) ? job.crew : String(job.crew || '').split(/[\/,&]/);
+    const normalized = names.map(name => String(name).trim().toLowerCase());
+    const crew = INSTALL_KPI_CREW_NAMES.filter(name => normalized.includes(name.toLowerCase()));
     if (!crew.length) return;
     const workDates = inclusiveDateStrings_(job.start, job.end);
     workDates.forEach(workDate => {
@@ -620,7 +651,7 @@ function kpiFallbackKeyForRow_(row) {
 function kpiRowLooksCalendarManaged_(row) {
   const crewMember = String((row || [])[2] || '').trim();
   const jobNumber = String((row || [])[3] || '').trim();
-  return CREW_NAMES.includes(crewMember) && /^\d{5,6}$/.test(jobNumber);
+  return INSTALL_KPI_CREW_NAMES.includes(crewMember) && /^\d{5,6}$/.test(jobNumber);
 }
 
 function kpiRowPreservationScore_(row) {
@@ -759,7 +790,7 @@ function planKpiJobHoursBackfill_(existingRows, jobHoursByNumber, jobColumn = 4,
 }
 
 function kpiCalendarSyncColumns_(sheet) {
-  return kpiReportColumnMap_(sheet, [
+  const columns = kpiReportColumnMap_(sheet, [
     'Day',
     'Date',
     'Crew member',
@@ -772,11 +803,22 @@ function kpiCalendarSyncColumns_(sheet) {
     'Estimated Project Hours (Day)',
     'Total Clocked Hours (Day)',
     'Actual Project Work Hours',
-    'Work Completed on Schedule',
     'Fleetio AM',
     'Fleetio PM',
     'Calendar KPI Key',
-  ], ['Total Job Cost', 'Install Cost']);
+  ], ['Work Completed on Schedule', 'Not Completed', 'Total Job Cost', 'Total Install Cost', 'Install Cost']);
+  const legacy = columns['Work Completed on Schedule'];
+  const exception = columns['Not Completed'];
+  if (Boolean(legacy) === Boolean(exception)) {
+    throw new Error('Expected one completion checkbox column: Not Completed or Work Completed on Schedule.');
+  }
+  columns.completion = exception || legacy;
+  if (exception) {
+    Object.assign(columns, kpiReportColumnMap_(sheet, [
+      'Visit Type', 'Total Job Cost', 'Job Value %', 'Daily Job Cost', 'Total Install Cost', 'Daily Install Cost', 'Estimated Days',
+    ]));
+  }
+  return columns;
 }
 
 function kpiCalendarCanonicalColumnByHeader_() {
@@ -793,7 +835,7 @@ function kpiCalendarCanonicalColumnByHeader_() {
     'Estimated Project Hours (Day)': KPI_ESTIMATED_PROJECT_HOURS_COLUMN,
     'Total Clocked Hours (Day)': KPI_TOTAL_CLOCKED_HOURS_COLUMN,
     'Actual Project Work Hours': KPI_ACTUAL_PROJECT_HOURS_COLUMN,
-    'Work Completed on Schedule': 14,
+    completion: 14,
     'Fleetio AM': KPI_FLEETIO_AM_COLUMN,
     'Fleetio PM': KPI_FLEETIO_PM_COLUMN,
     'Calendar KPI Key': KPI_KEY_COLUMN,
@@ -836,6 +878,36 @@ function setKpiCalendarAppendFormulas_(sheet, startRow, rowCount, columns) {
     .setNumberFormat('0.00');
 }
 
+function setKpiCalendarForecastFormulas_(sheet, startRow, rowCount, columns) {
+  const date = columns.Date;
+  const crew = columns['Crew member'];
+  const job = columns['Job number'];
+  const visit = columns['Visit Type'];
+  const exception = columns['Not Completed'];
+  const share = columns['Job Value %'];
+  const jobCost = columns['Total Job Cost'];
+  const installCost = columns['Total Install Cost'];
+  const estimatedDays = columns['Estimated Days'];
+  const totalHours = columns['Total Estimated Job Hours'];
+  sheet.getRange(startRow, estimatedDays, rowCount, 1)
+    .setFormulaR1C1(`=IF(OR(RC${totalHours}="",RC${totalHours}<=0),"",MAX(1,ROUND(RC${totalHours}/9,0),ROUNDUP(RC${totalHours}/10,0)))`);
+  sheet.getRange(startRow, columns['Estimated Project Hours (Day)'], rowCount, 1)
+    .setFormulaR1C1(`=IFERROR(RC${totalHours}/RC${estimatedDays},"")`);
+  const incomplete = `OR(RC${date}="",RC${crew}="",RC${job}="",RC${visit}="")`;
+  const jobMatches = `C${job},RC${job}`;
+  const eligible = `${jobMatches},C${crew},"<>",C${visit},"Install",C${date},">0",C${exception},"<>TRUE"`;
+  const hasInstallCost = `COUNTIFS(${jobMatches},C${installCost},"<>")`;
+  sheet.getRange(startRow, share, rowCount, 1)
+    .setFormulaR1C1(`=IF(${incomplete},"",IF(OR(RC${visit}<>"Install",RC${exception}=TRUE),0,1/COUNTIFS(${eligible})))`)
+    .setNumberFormat('0.00%');
+  sheet.getRange(startRow, columns['Daily Job Cost'], rowCount, 1)
+    .setFormulaR1C1(`=IF(${incomplete},"",IF(RC${exception}=TRUE,0,RC${jobCost}*RC${share}))`)
+    .setNumberFormat('$#,##0.00');
+  sheet.getRange(startRow, columns['Daily Install Cost'], rowCount, 1)
+    .setFormulaR1C1(`=IF(RC${job}="","",IF(RC${exception}=TRUE,0,IF(${hasInstallCost}=0,"",MAXIFS(C${installCost},${jobMatches})/COUNTIF(${jobMatches}))))`)
+    .setNumberFormat('$#,##0.00');
+}
+
 function syncInstallCalendarJobsToKpi_(jobs, options, jobHoursByNumber = new Map()) {
   const sheet = getKpiReportSheet_();
   const columns = kpiCalendarSyncColumns_(sheet);
@@ -864,7 +936,8 @@ function syncInstallCalendarJobsToKpi_(jobs, options, jobHoursByNumber = new Map
     const values = kpiWritableRow_(update.values);
     if (String(liveRows[update.index][columns['Job number'] - 1]).trim() !== String(values[3]).trim()) {
       if (columns['Total Job Cost']) sheet.getRange(rowNumber, columns['Total Job Cost']).clearContent();
-      if (columns['Install Cost']) sheet.getRange(rowNumber, columns['Install Cost']).clearContent().setBackground(null);
+      const installCostColumn = columns['Total Install Cost'] || columns['Install Cost'];
+      if (installCostColumn) sheet.getRange(rowNumber, installCostColumn).clearContent().setBackground(null);
     }
     columnGroups.forEach(group => {
       sheet.getRange(rowNumber, group[0].column, 1, group.length)
@@ -883,6 +956,9 @@ function syncInstallCalendarJobsToKpi_(jobs, options, jobHoursByNumber = new Map
     .forEach(index => sheet.deleteRow(KPI_FIRST_DATA_ROW + index));
   if (plan.rowsToAppend.length) {
     const appendRow = Math.max(sheet.getLastRow(), KPI_HEADER_ROW) + 1;
+    const maxRows = sheet.getMaxRows();
+    const additionalRows = appendRow + plan.rowsToAppend.length - 1 - maxRows;
+    if (additionalRows > 0) sheet.insertRowsAfter(maxRows, additionalRows);
     const canonicalByHeader = kpiCalendarCanonicalColumnByHeader_();
     const liveRowsToAppend = plan.rowsToAppend.map(canonicalRow => {
       const liveRow = Array(liveColumnCount).fill('');
@@ -891,11 +967,13 @@ function syncInstallCalendarJobsToKpi_(jobs, options, jobHoursByNumber = new Map
         if (header === 'Date') value = kpiSheetDateSerial_(value);
         liveRow[columns[header] - 1] = value;
       });
+      if (columns['Not Completed']) liveRow[columns['Visit Type'] - 1] = 'Install';
       return liveRow;
     });
     sheet.getRange(appendRow, 1, liveRowsToAppend.length, liveColumnCount)
       .setValues(liveRowsToAppend);
-    sheet.getRange(appendRow, columns['Work Completed on Schedule'], liveRowsToAppend.length, 1)
+    sheet.getRange(appendRow, columns.Date, liveRowsToAppend.length, 1).setNumberFormat('mm/dd/yy');
+    sheet.getRange(appendRow, columns.completion, liveRowsToAppend.length, 1)
       .insertCheckboxes()
       .setValue(false);
     ['Fleetio AM', 'Fleetio PM'].forEach(header => {
@@ -904,14 +982,25 @@ function syncInstallCalendarJobsToKpi_(jobs, options, jobHoursByNumber = new Map
         .setValue(false);
     });
     setKpiCalendarAppendFormulas_(sheet, appendRow, liveRowsToAppend.length, columns);
+    if (columns['Not Completed']) {
+      setKpiCalendarForecastFormulas_(sheet, appendRow, liveRowsToAppend.length, columns);
+    }
   }
-  resizeKpiNativeTable_(sheet);
+  if (typeof SpreadsheetApp.flush === 'function') SpreadsheetApp.flush();
+  let tableWarning;
+  try {
+    resizeKpiNativeTable_(sheet, columns.Date);
+  } catch (error) {
+    tableWarning = error.message;
+    if (typeof Logger !== 'undefined') Logger.log(`Install Log table resize failed: ${tableWarning}`);
+  }
   return {
     success: true,
     created: plan.rowsToAppend.length,
     removed: plan.rowIndexesToDelete.length,
     filled: plan.rowsToUpdate.length,
     estimated_job_hours_filled: plan.rowsToJobHoursUpdate.length,
+    ...(tableWarning ? { table_warning: tableWarning } : {}),
   };
 }
 
@@ -974,7 +1063,7 @@ function syncInstallCalendarToKpi(data) {
   if (toResult.date < fromResult.date) return { success: false, error: 'To date cannot be before from date' };
   const end = new Date(toResult.date);
   end.setHours(23, 59, 59, 999);
-  return syncInstallJobsToKpi_(() => fetchCalendarEvents(INSTALL_CAL_ID, 'install', fromResult.date, end), {
+  return syncInstallJobsToKpi_(() => fetchCalendarEvents(INSTALL_CAL_ID, 'install', fromResult.date, end, true), {
     reconcileStart: fromResult.date,
     reconcileEnd: end,
   });

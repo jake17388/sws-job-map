@@ -69,6 +69,34 @@ test('Install Log skips Jake and keeps one row per other calendar crew member', 
   ]);
 });
 
+test('Install Log includes numbered jobs without an address and their calendar crew', () => {
+  const events = [
+    ['(Canez) 261409 On Q Property', ''],
+    ['(Johnny/Jake/Lionel) 250907 Little Dealer', 'Prescott'],
+    ['(Jake) 261410 Site Survey', ''],
+  ].map(([title, location], index) => ({
+    getTitle: () => title,
+    getLocation: () => location,
+    isAllDayEvent: () => true,
+    getAllDayStartDate: () => new Date(2026, 11, 7),
+    getAllDayEndDate: () => new Date(2026, 11, 8),
+    getId: () => `event-${index}`,
+  }));
+  const context = backendContext({
+    CalendarApp: { getCalendarById: id => id === 'install' ? { getEvents: () => events } : null },
+  });
+  const start = new Date(2026, 11, 7);
+  const end = new Date(2026, 11, 8);
+  const kpiJobs = context.fetchCalendarEvents('install', 'install', start, end, true);
+  assert.deepEqual(Array.from(context.buildKpiSeedRows_(kpiJobs), seed => seed.key), [
+    'event-0|2026-12-07|Canez',
+    'event-1|2026-12-07|Johnny',
+    'event-1|2026-12-07|Lionel',
+  ]);
+  assert.equal(context.fetchCalendarEvents('install', 'install', start, end).length, 1);
+  assert.throws(() => context.fetchCalendarEvents('missing', 'install', start, end, true), /unavailable/);
+});
+
 test('multi-day install events expand to one unchecked row per date and crew member', () => {
   const context = backendContext();
   const seeds = context.buildKpiSeedRows_(
@@ -475,7 +503,7 @@ test('the KPI table resize request covers row one through the live last row', ()
       fields: 'range',
     },
   });
-  assert.match(kpiSource, /resizeKpiNativeTable_\(sheet\);/);
+  assert.match(kpiSource, /resizeKpiNativeTable_\(sheet, columns\.Date\);/);
 });
 
 test('calendar synchronization records a visible status row', () => {
@@ -568,6 +596,46 @@ test('the KPI filter fallback preserves criteria and expands through the live la
       },
     },
   });
+});
+
+test('the KPI Date filter survives successive calendar appends', () => {
+  const sheetId = 1604393046;
+  const sortSpecs = [{ dimensionIndex: 1, sortOrder: 'ASCENDING' }];
+  const otherFilter = { columnIndex: 2, filterCriteria: { hiddenValues: ['Unassigned'] } };
+  let basicFilter = {
+    range: { sheetId, startRowIndex: 0, endRowIndex: 412, startColumnIndex: 0, endColumnIndex: 37 },
+    sortSpecs,
+    filterSpecs: [{
+      columnIndex: 1,
+      filterCriteria: { condition: {
+        type: 'NUMBER_BETWEEN',
+        values: [{ userEnteredValue: '12/07/26' }, { userEnteredValue: '12/11/2026' }],
+      } },
+    }, otherFilter],
+  };
+  const savedFilters = [];
+  const context = backendContext({ UrlFetchApp: {}, ScriptApp: {} });
+  context.kpiSheetsApiRequest_ = (url, options) => {
+    if (!options) return { sheets: [{ properties: { sheetId }, basicFilter }] };
+    basicFilter = JSON.parse(options.payload).requests[0].setBasicFilter.filter;
+    savedFilters.push(basicFilter);
+  };
+  let lastRow = 426;
+  const sheet = { getSheetId: () => sheetId, getLastRow: () => lastRow, getLastColumn: () => 37 };
+
+  assert.equal(context.resizeKpiNativeTable_(sheet, 2), true);
+  lastRow = 430;
+  assert.equal(context.resizeKpiNativeTable_(sheet, 2), true);
+  assert.equal(context.resizeKpiNativeTable_(sheet, 2), false);
+  assert.deepEqual(savedFilters.map(filter => filter.range.endRowIndex), [426, 430]);
+  for (const filter of savedFilters) {
+    assert.deepEqual(filter.sortSpecs, sortSpecs);
+    assert.deepEqual(filter.filterSpecs[0].filterCriteria.condition, {
+      type: 'NUMBER_BETWEEN',
+      values: [{ userEnteredValue: '46363' }, { userEnteredValue: '46367' }],
+    });
+    assert.deepEqual(filter.filterSpecs[1], otherFilter);
+  }
 });
 
 test('sync planning is idempotent and preserves entered KPI results', () => {
@@ -747,7 +815,7 @@ test('calendar reconciliation removes stale crew assignments in the requested wi
   assert.equal(existing[3][31], '');
 });
 
-test('calendar reconciliation follows headers when Estimated Days shifts KPI columns', () => {
+function assertCalendarReconciliation(useExceptionCheckbox) {
   const headers = [
     'Day', 'Date', 'Crew member', 'Job number', 'Job name', 'Truck', 'Trailer',
     'Crew Size', 'Total Estimated Job Hours', 'Estimated Days', 'Day Allocation %',
@@ -758,6 +826,12 @@ test('calendar reconciliation follows headers when Estimated Days shifts KPI col
     'Additional KPI 9', 'Additional KPI 10', 'Additional KPI 11',
     'Additional KPI 12', 'Additional KPI 13', 'Additional KPI 14', 'Calendar KPI Key',
   ];
+  if (useExceptionCheckbox) {
+    headers.splice(5, 0, 'Visit Type');
+    headers.splice(10, 0, 'Total Job Cost', 'Job Value %', ' Daily Job Cost ', ' Total Install Cost ', 'Daily Install Cost');
+    headers[headers.indexOf('Work Completed on Schedule')] = 'Not Completed';
+    headers.splice(headers.indexOf('Go Back'), 1);
+  }
   const row = crewMember => {
     const values = Array(headers.length).fill('');
     values[0] = 'Tuesday';
@@ -765,19 +839,29 @@ test('calendar reconciliation follows headers when Estimated Days shifts KPI col
     values[2] = crewMember;
     values[3] = '260637';
     values[4] = 'CrossWalk Church LED Check';
-    values[14] = false;
-    values[15] = false;
-    values[16] = false;
-    values[31] = `event-1|2026-11-24|${crewMember}`;
+    const completionHeader = useExceptionCheckbox ? 'Not Completed' : 'Work Completed on Schedule';
+    values[headers.indexOf(completionHeader)] = useExceptionCheckbox && crewMember === 'Caden';
+    values[headers.indexOf('Fleetio AM')] = false;
+    values[headers.indexOf('Fleetio PM')] = false;
+    values[headers.indexOf('Calendar KPI Key')] = `event-1|2026-11-24|${crewMember}`;
+    if (useExceptionCheckbox) values[headers.indexOf('Visit Type')] = crewMember === 'Caden' ? 'Punch List' : 'Install';
     return values;
   };
   const rows = [headers, row('Caden'), row('Jerry')];
+  let maxRows = rows.length;
   const sheet = {
     getLastColumn: () => headers.length,
     getLastRow: () => rows.length,
-    getMaxRows: () => 1000,
+    getMaxRows: () => maxRows,
+    insertRowsAfter(after, count) {
+      assert.equal(after, maxRows);
+      maxRows += count;
+    },
     getFilter: () => null,
-    deleteRow(rowNumber) { rows.splice(rowNumber - 1, 1); },
+    deleteRow(rowNumber) {
+      rows.splice(rowNumber - 1, 1);
+      maxRows -= 1;
+    },
     getRange(startRow, startColumn, rowCount = 1, columnCount = 1) {
       const range = {
         getValue: () => rows[startRow - 1]?.[startColumn - 1] ?? '',
@@ -793,6 +877,7 @@ test('calendar reconciliation follows headers when Estimated Days shifts KPI col
           return this;
         },
         setValues(values) {
+          assert.ok(startRow + values.length - 1 <= maxRows);
           values.forEach((current, rowOffset) => {
             if (!rows[startRow - 1 + rowOffset]) rows[startRow - 1 + rowOffset] = Array(headers.length).fill('');
             current.forEach((value, columnOffset) => {
@@ -815,6 +900,7 @@ test('calendar reconciliation follows headers when Estimated Days shifts KPI col
   const context = backendContext({
     SpreadsheetApp: { openById: () => spreadsheet },
   });
+  context.resizeKpiNativeTable_ = () => { throw new Error('Google Sheets API failed (401)'); };
 
   const result = context.syncInstallJobsToKpi_([
     job({
@@ -833,12 +919,36 @@ test('calendar reconciliation follows headers when Estimated Days shifts KPI col
 
   assert.equal(result.created, 1);
   assert.equal(result.removed, 1);
+  assert.equal(result.success, true);
+  assert.match(result.table_warning, /401/);
   assert.deepEqual(rows.slice(1).map(current => current[2]).sort(), ['Caden', 'Eli']);
   const eli = rows.find(current => current[2] === 'Eli');
-  assert.equal(eli[headers.indexOf('Work Completed on Schedule')], false);
+  const completionHeader = useExceptionCheckbox ? 'Not Completed' : 'Work Completed on Schedule';
+  assert.equal(eli[headers.indexOf(completionHeader)], false);
   assert.equal(eli[headers.indexOf('Fleetio AM')], false);
   assert.equal(eli[headers.indexOf('Fleetio PM')], false);
   assert.equal(eli[headers.indexOf('Calendar KPI Key')], 'event-1|2026-11-24|Eli');
+  if (useExceptionCheckbox) {
+    const caden = rows.find(current => current[2] === 'Caden');
+    assert.equal(caden[headers.indexOf('Not Completed')], true);
+    assert.equal(caden[headers.indexOf('Visit Type')], 'Punch List');
+    assert.equal(eli[headers.indexOf('Visit Type')], 'Install');
+    const column = name => headers.findIndex(header => header.trim() === name);
+    const cell = name => `RC${column(name) + 1}`;
+    assert.ok(eli[column('Estimated Days')].includes(cell('Total Estimated Job Hours')));
+    assert.ok(eli[column('Estimated Project Hours (Day)')].includes(cell('Estimated Days')));
+    assert.ok(eli[headers.indexOf('Job Value %')].includes(`${cell('Not Completed')}=TRUE`));
+    assert.ok(eli[column('Daily Job Cost')].includes(`${cell('Total Job Cost')}*${cell('Job Value %')}`));
+    assert.ok(eli[headers.indexOf('Daily Install Cost')].includes(`${cell('Not Completed')}=TRUE`));
+  }
+}
+
+test('calendar reconciliation handles the legacy completion header with shifted columns', () => {
+  assertCalendarReconciliation(false);
+});
+
+test('calendar reconciliation handles Not Completed with shifted columns', () => {
+  assertCalendarReconciliation(true);
 });
 
 test('calendar reconciliation removes keyless stale schedule rows in the requested window', () => {

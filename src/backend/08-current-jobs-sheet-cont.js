@@ -65,7 +65,7 @@ function refreshInstallKpiCalendar_() {
   try {
     const { start, end } = installKpiCalendarContext_();
     const startedAt = Date.now();
-    const result = syncInstallJobsToKpi_(() => fetchCalendarEvents(INSTALL_CAL_ID, 'install', start, end), {
+    const result = syncInstallJobsToKpi_(() => fetchCalendarEvents(INSTALL_CAL_ID, 'install', start, end, true), {
       reconcileStart: start,
       reconcileEnd: end,
       skipEstimates: true,

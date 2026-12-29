@@ -70,23 +70,27 @@ function harmonizeLoadedDailyTruckAssignments_(jobs) {
   });
 }
 
-function fetchCalendarEvents(calId, type, start, end) {
+function fetchCalendarEvents(calId, type, start, end, forInstallKpi = false) {
   const cal = CalendarApp.getCalendarById(calId);
-  if (!cal) return [];
+  if (!cal) {
+    if (forInstallKpi) throw new Error('Install Calendar is unavailable');
+    return [];
+  }
   const calendarTimeZone = typeof cal.getTimeZone === 'function' ? cal.getTimeZone() : '';
   const events = cal.getEvents(start, end);
   const jobs = [];
   events.forEach(event => {
     const title = event.getTitle().trim();
     const location = event.getLocation() ? event.getLocation().trim() : '';
-    if (!location) return;
+    if (!location && !forInstallKpi) return;
     const titleLower = title.toLowerCase();
     if (SKIP_KEYWORDS.some(k => titleLower.includes(k))) return;
     const numMatch = title.match(/\b(\d{5,6})\b/);
     const jobNum = numMatch ? numMatch[1] : '';
+    if (!location && !jobNum) return;
     const crewMatch = title.match(/^\(([^)]+)\)/);
     const crew = crewMatch
-      ? knownCrewNamesInText_(crewMatch[1])
+      ? knownCrewNamesInText_(crewMatch[1], forInstallKpi ? INSTALL_KPI_CREW_NAMES : CREW_NAMES)
       : [];
     let cleanTitle = title
       .replace(/^\([^)]+\)\s*/, '')
@@ -122,9 +126,9 @@ function fetchCalendarEvents(calId, type, start, end) {
   return jobs;
 }
 
-function knownCrewNamesInText_(value) {
+function knownCrewNamesInText_(value, crewNames = CREW_NAMES) {
   const text = String(value || '').toLowerCase();
-  return CREW_NAMES.filter(name => text.includes(name.toLowerCase()));
+  return crewNames.filter(name => text.includes(name.toLowerCase()));
 }
 
 function calendarIdForJobType_(type) {
