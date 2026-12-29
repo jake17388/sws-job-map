@@ -40,5 +40,11 @@
     "displayName": "2026 Flatbed",
     "surecamDeviceId": "3812774d-22d0-4a8e-9e35-22e277fa29f5",
     "active": true
+  },
+  {
+    "id": "2026-single",
+    "displayName": "2026 Single",
+    "surecamDeviceId": "f600c7bf-ecc1-48e7-a999-29fbefdc912f",
+    "active": true
   }
 ]

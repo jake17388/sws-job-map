@@ -52,6 +52,7 @@ test('the vehicle catalog matches the complete active truck list', () => {
     '2023 Single Bucket',
     '2025 Double Bucket',
     '2026 Flatbed',
+    '2026 Single',
   ]);
   assert.ok(roster.every(vehicle => vehicle.active === true));
 });

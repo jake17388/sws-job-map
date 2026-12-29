@@ -12,10 +12,14 @@ function vehicleForSurecamDevice_(deviceId) {
   return VEHICLE_ROSTER.find(vehicle => String(vehicle.surecamDeviceId) === String(deviceId)) || null;
 }
 
-function setSurecamDeviceIds() {
-  var ids = VEHICLE_ROSTER
+function activeSurecamDeviceIds_() {
+  return VEHICLE_ROSTER
     .filter(function(vehicle) { return vehicle.active !== false && vehicle.surecamDeviceId; })
     .map(function(vehicle) { return String(vehicle.surecamDeviceId); });
+}
+
+function setSurecamDeviceIds() {
+  var ids = activeSurecamDeviceIds_();
   PropertiesService.getScriptProperties().setProperty('SC_DEVICE_IDS', JSON.stringify(ids));
   Logger.log('Stored ' + ids.length + ' device IDs.');
 }
@@ -179,9 +183,8 @@ function cacheSurecamVehicles() {
     Logger.log('SC: session refreshed from warm-up response');
   }
 
-  var ids = [];
-  try { ids = JSON.parse(PropertiesService.getScriptProperties().getProperty('SC_DEVICE_IDS') || '[]'); } catch(e) {}
-  if (!ids.length) { Logger.log('SC: no device IDs — run setSurecamDeviceIds() first'); return; }
+  var ids = activeSurecamDeviceIds_();
+  if (!ids.length) { Logger.log('SC: no active devices in the vehicle roster'); return; }
 
   // The /live sidebar (already fetched above for warm-up) embeds every vehicle's
   // true GPS position as data-* attributes, keyed by the same device UUID used
